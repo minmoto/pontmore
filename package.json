@@ -1,0 +1,38 @@
+{
+  "name": "@minmo/pontmore",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Portable experimental Pontmore swap engine. No Minmo API, UI, runtime, or wallet dependency.",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc --project tsconfig.json",
+    "dev": "tsc --project tsconfig.json --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.6.0",
+    "@noble/hashes": "^1.8.0"
+  },
+  "devDependencies": {
+    "@minmo/eslint": "*",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "nostr-tools": "^2.25.1"
+  }
+}

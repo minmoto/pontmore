@@ -1,0 +1,282 @@
+import { describe, expect, it } from "bun:test";
+import {
+  CoordinationClient,
+  Direction,
+  EventKind,
+  NativeRequestMethod,
+  OfferStatus,
+  PaymentOutcome,
+  RelaySwapEngine,
+  SERVICE_VERSION,
+  SWAP_PROFILE,
+  SwapAction,
+  SwapStatus,
+  actionTemplate,
+  commit,
+  offerTemplate,
+  parseRoot,
+  reconstruct,
+  rootTemplate,
+  signEvent,
+  validateRecord,
+  type Event,
+  type OpenedPeerMessage,
+  type PeerMessage,
+  type NativeSwapRecord,
+  type RuntimePorts,
+  type StoragePort,
+} from "./index";
+
+const secrets = [1, 2, 3, 4].map((n) => new Uint8Array(32).fill(n));
+const pubkeys = secrets.map(
+  (sk) =>
+    signEvent({ kind: 0, created_at: 1, tags: [], content: "" }, sk).pubkey,
+);
+const [agent, customer, escrow, resolver] = pubkeys;
+const time = 1_800_000_000;
+const descriptor = signEvent(
+  {
+    kind: EventKind.ESCROW_DESCRIPTOR,
+    created_at: time - 100,
+    tags: [
+      ["d", "test"],
+      ["t", "pontmore-network:lightning"],
+    ],
+    content: JSON.stringify({
+      version: 1,
+      escrow_type: "custodial_escrow",
+      networks: ["lightning"],
+      expires_at: time + 10_000,
+      service: {
+        schema: {
+          type: "openapi",
+          url: "https://escrow.example/v1/schema.json",
+        },
+      },
+    }),
+  },
+  secrets[2],
+);
+const offer = signEvent(
+  offerTemplate(
+    {
+      direction: Direction.FIAT_TO_BTC,
+      currency: "KES",
+      price: "10000000",
+      minFiat: "100",
+      maxFiat: "10000",
+      channels: ["mpesa-ke-kes@1"],
+      network: "mainnet",
+      layer: "lightning",
+      descriptorAddress: `30361:${escrow}:test`,
+      resolver,
+      expiresAt: time + 180,
+      status: OfferStatus.PENDING,
+      automated: false,
+    },
+    time,
+  ),
+  secrets[0],
+);
+function memory(): StoragePort {
+  const values = new Map<string, string>();
+  return {
+    read: async <T>(key: string) =>
+      values.has(key) ? (JSON.parse(values.get(key)!) as T) : null,
+    write: async (key, value) => {
+      values.set(key, JSON.stringify(value));
+    },
+  };
+}
+function fixture() {
+  const publicEvents: Event[] = [descriptor, offer],
+    mailbox: { sender: string; message: PeerMessage }[] = [];
+  const stores = [memory(), memory()];
+  let publicationFailure = false,
+    funded = false,
+    payments = 0;
+  const ports = (identity: number): RuntimePorts => ({
+    pubkey: pubkeys[identity],
+    sign: async (template) => signEvent(template, secrets[identity]),
+    storage: stores[identity],
+    clock: () => time + 1,
+    relays: {
+      query: async (filter) =>
+        publicEvents.filter(
+          (e) =>
+            (!filter.kinds || filter.kinds.includes(e.kind)) &&
+            (!filter.authors || filter.authors.includes(e.pubkey)) &&
+            (!filter["#e"] ||
+              e.tags.some(
+                (t) => t[0] === "e" && filter["#e"]!.includes(t[1]),
+              )) &&
+            (!filter["#d"] ||
+              e.tags.some((t) => t[0] === "d" && filter["#d"]!.includes(t[1]))),
+        ),
+      publish: async (event) => {
+        if (publicationFailure) throw new Error("relay offline");
+        if (!publicEvents.some((e) => e.id === event.id))
+          publicEvents.push(event);
+      },
+    },
+    privateTransport: {
+      send: async (message) => {
+        mailbox.push({
+          sender: pubkeys[identity],
+          message: JSON.parse(JSON.stringify(message)),
+        });
+      },
+      inbox: async () =>
+        mailbox.filter((m) =>
+          m.message.participants.includes(pubkeys[identity]),
+        ),
+    },
+    escrow: {
+      quote: async (input) => {
+        const terms = {
+          direction: Direction.FIAT_TO_BTC,
+          fiat: { currency: "KES", amount: input.fiatAmount },
+          bitcoin: { amount: "10000", unit: "sat", network: "lightning" },
+          payment_channel: input.channel,
+          deadlines: { fiat_pay_by: time + 600, fiat_confirm_by: time + 1200 },
+        };
+        const quote = {
+          version: SERVICE_VERSION,
+          customer,
+          agent,
+          escrow,
+          resolver,
+          terms,
+          offerId: offer.id,
+          descriptorId: descriptor.id,
+          descriptorAddress: `30361:${escrow}:test`,
+          expiresAt: time + 120,
+          payoutSats: "9980",
+          feeSats: "20",
+          feeBps: 20,
+          policyVersion: 1,
+          privateTerms: input.privateTerms,
+        };
+        return {
+          quoteBytes: JSON.stringify(
+            signEvent(
+              {
+                kind: 7312,
+                created_at: time,
+                tags: [],
+                content: JSON.stringify(quote),
+              },
+              secrets[2],
+            ),
+          ),
+        };
+      },
+      execute: async (input) => {
+        const state = reconstruct(parseRoot(input.root), input.actions);
+        let action: SwapAction | undefined;
+        if (state.status === SwapStatus.ACCEPTED && funded)
+          action = SwapAction.SECURE;
+        if (state.status === SwapStatus.SETTLEMENT_AUTHORIZED)
+          action = SwapAction.SETTLE;
+        return {
+          payoutSats: "9980",
+          fundingInvoice: "invoice-10000",
+          events: action
+            ? [
+                signEvent(
+                  actionTemplate(input.root.id, state.tip, action, time + 2),
+                  secrets[2],
+                ),
+              ]
+            : [],
+        };
+      },
+    },
+    wallet: {
+      createInvoice: async (sats) => `invoice-${sats}`,
+      parseInvoiceSats: async (invoice) => invoice.replace("invoice-", ""),
+      payInvoice: async () => {
+        payments++;
+        funded = true;
+        return PaymentOutcome.SUCCESS;
+      },
+      lookupInvoice: async () =>
+        funded ? PaymentOutcome.SUCCESS : PaymentOutcome.UNKNOWN,
+    },
+  });
+  return {
+    ports,
+    publicEvents,
+    stores,
+    failPublish: (fail: boolean) => {
+      publicationFailure = fail;
+    },
+    payments: () => payments,
+  };
+}
+describe("portable relay runtime without a Minmo coordination API", () => {
+  it("two independent identities reconstruct and complete a swap using relays and a custody port", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    const matches = await user.discover({
+      currency: "KES",
+      direction: Direction.FIAT_TO_BTC,
+      amount: "1000",
+      network: "mainnet",
+      layer: "lightning",
+    });
+    expect(matches).toHaveLength(1);
+    const proposed = await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    const recovered = (await desk.records())[0];
+    expect(recovered.root.id).toBe(proposed.root.id);
+    let accepted = await desk.act(recovered, SwapAction.ACCEPT);
+    accepted = await desk.fund(accepted);
+    expect(validateRecord(accepted).status).toBe(SwapStatus.SECURED);
+    const receipt = commit("private receipt");
+    const sent = await user.act(
+      (await user.records())[0],
+      SwapAction.FIAT_SENT,
+      { payment_reference: receipt },
+    );
+    let confirmed = await desk.act(
+      (await desk.records())[0],
+      SwapAction.FIAT_CONFIRMED,
+      { payment_reference: receipt },
+    );
+    confirmed = await desk.act(confirmed, SwapAction.AUTHORIZE_SETTLEMENT);
+    await desk.execute(confirmed);
+    expect(validateRecord((await user.records())[0]).status).toBe(
+      SwapStatus.SETTLED,
+    );
+    expect(f.payments()).toBe(1);
+    // A fresh client with empty local storage recovers private bytes and public state from peers/relays.
+    const freshPorts = f.ports(1);
+    freshPorts.storage = memory();
+    const restored = (await new RelaySwapEngine(freshPorts).records())[0];
+    expect(validateRecord(restored).status).toBe(SwapStatus.SETTLED);
+  });
+  it("retries the same signed root after restart without creating another coordination", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1));
+    f.failPublish(true);
+    await expect(
+      user.propose(offer, {
+        fiatAmount: "1000",
+        channel: "mpesa-ke-kes@1",
+        paymentDetails: {},
+      }),
+    ).rejects.toThrow();
+    const pending = await f.stores[1].read<{ event: Event }[]>("outbox");
+    expect(pending).toHaveLength(1);
+    f.failPublish(false);
+    await new RelaySwapEngine(f.ports(1)).client.flush();
+    expect(
+      f.publicEvents.filter((e) => e.kind === EventKind.ROOT).map((e) => e.id),
+    ).toEqual([pending![0].event.id]);
+  });
+});
