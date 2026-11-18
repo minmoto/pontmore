@@ -94,12 +94,13 @@ function fixture() {
   const stores = [memory(), memory()];
   let publicationFailure = false,
     funded = false,
-    payments = 0;
+    payments = 0,
+    now = time + 1;
   const ports = (identity: number): RuntimePorts => ({
     pubkey: pubkeys[identity],
     sign: async (template) => signEvent(template, secrets[identity]),
     storage: stores[identity],
-    clock: () => time + 1,
+    clock: () => now,
     relays: {
       query: async (filter) =>
         publicEvents.filter(
@@ -212,9 +213,28 @@ function fixture() {
       publicationFailure = fail;
     },
     payments: () => payments,
+    setNow: (t: number) => {
+      now = t;
+    },
   };
 }
 describe("portable relay runtime without a Minmo coordination API", () => {
+  it("says a request expired when the agent accepts too late", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    const request = (await desk.records())[0];
+    f.setNow(time + 120);
+    await expect(desk.act(request, SwapAction.ACCEPT)).rejects.toThrow(
+      "This request expired before it was accepted",
+    );
+  });
+
   it("two independent identities reconstruct and complete a swap using relays and a custody port", async () => {
     const f = fixture(),
       user = new RelaySwapEngine(f.ports(1)),

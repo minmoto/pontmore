@@ -158,11 +158,16 @@ export class RelaySwapEngine {
   async discover(
     input: Parameters<typeof matchOffers>[1],
   ): Promise<SignedOffer[]> {
+    // Ask only for this market's offers: verifying every unrelated offer on
+    // a phone takes minutes. Offers live at most 30 minutes.
+    const now = this.clock();
     const events = await this.ports.relays.query({
       kinds: [EventKind.OFFER],
+      "#d": [`${SWAP_PROFILE}:${input.currency}:${input.direction}`],
+      since: now - 1800,
       limit: 1000,
     });
-    return matchOffers(events, input, this.clock());
+    return matchOffers(events, input, now);
   }
   async descriptor(address: string): Promise<Event> {
     const [kind, pubkey, ...parts] = address.split(":"),
@@ -319,15 +324,17 @@ export class RelaySwapEngine {
       await this.client.flush();
       const current = await this.refresh(record);
       if (action === SwapAction.ACCEPT) {
-        const root = parseRoot(current.root),
-          descriptor = await this.descriptor(root.descriptorAddress);
-        if (
-          descriptor.id !== root.descriptorId ||
-          this.clock() >= root.expiresAt
-        )
+        const root = parseRoot(current.root);
+        if (this.clock() >= root.expiresAt)
           throw new ProtocolError(
             "accept",
-            "Descriptor or quote changed before acceptance",
+            "This request expired before it was accepted",
+          );
+        const descriptor = await this.descriptor(root.descriptorAddress);
+        if (descriptor.id !== root.descriptorId)
+          throw new ProtocolError(
+            "accept",
+            "The escrow service changed since this request was made",
           );
       }
       await this.client.act(current, action, data);

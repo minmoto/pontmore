@@ -39,9 +39,22 @@ export class NostrRelayAdapter implements RelayPort {
   }
   async publish(event: Event): Promise<void> {
     assertEvent(event);
-    await Promise.any(
-      (await this.connection()).publish(this.urls, event, { maxWait: 5000 }),
-    );
+    try {
+      await Promise.any(
+        (await this.connection()).publish(this.urls, event, { maxWait: 5000 }),
+      );
+    } catch (error) {
+      // Say why each relay refused rather than "All promises were rejected".
+      const reasons =
+        error instanceof AggregateError
+          ? error.errors.map((e) =>
+              e instanceof Error ? e.message : String(e),
+            )
+          : [error instanceof Error ? error.message : String(error)];
+      throw new Error(
+        `No relay accepted the event (${[...new Set(reasons)].join("; ")})`,
+      );
+    }
   }
   async close(): Promise<void> {
     const pool = this.pool ? await this.pool : undefined;
