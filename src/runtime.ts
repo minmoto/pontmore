@@ -250,6 +250,16 @@ export class RelaySwapEngine {
   async records(): Promise<NativeSwapRecord[]> {
     return this.serial(() => this.recordsUnlocked());
   }
+  /**
+   * Records already on this device, without touching the network, so a
+   * screen can show known activity while `records()` refreshes it. Every
+   * stored record was validated before it was written.
+   */
+  async savedRecords(): Promise<NativeSwapRecord[]> {
+    const local =
+      (await this.ports.storage.read<NativeSwapRecord[]>("records")) ?? [];
+    return [...local].sort((a, b) => b.root.created_at - a.root.created_at);
+  }
   private async recordsUnlocked(): Promise<NativeSwapRecord[]> {
     // Public state and committed private terms are recoverable without the Minmo index.
     const local =

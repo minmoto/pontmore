@@ -294,6 +294,29 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     await user.act(proposed, SwapAction.CANCEL);
     expect((await user.records())[0].payoutInvoice).toBe(bound.payoutInvoice);
   });
+  it("reads saved records without the relays", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1));
+    const proposed = await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    await user.records();
+    f.failPublish(true);
+    const ports = f.ports(1);
+    const offline = new RelaySwapEngine({
+      ...ports,
+      relays: {
+        ...ports.relays,
+        query: async () => {
+          throw new Error("offline");
+        },
+      },
+    });
+    const saved = await offline.savedRecords();
+    expect(saved.map((r) => r.root.id)).toEqual([proposed.root.id]);
+  });
   it("retries the same signed root after restart without creating another coordination", async () => {
     const f = fixture(),
       user = new RelaySwapEngine(f.ports(1));
