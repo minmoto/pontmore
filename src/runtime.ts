@@ -385,7 +385,10 @@ export class RelaySwapEngine {
   ): Promise<NativeSwapRecord> {
     const invoice = await this.ports.wallet.createInvoice(record.payoutSats);
     return this.execute(
-      record,
+      {
+        ...record,
+        ...(refund ? { refundInvoice: invoice } : { payoutInvoice: invoice }),
+      },
       { type: "lightning_invoice", value: invoice },
       refund,
     );
@@ -523,6 +526,8 @@ export class RelaySwapEngine {
     ).find((r) => r.root.id === record.root.id);
     const current = {
       ...record,
+      payoutInvoice: record.payoutInvoice ?? local?.payoutInvoice,
+      refundInvoice: record.refundInvoice ?? local?.refundInvoice,
       actions: [
         ...new Map(
           [...record.actions, ...(local?.actions ?? []), ...events].map((e) => [

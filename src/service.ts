@@ -59,6 +59,9 @@ export interface NativeSwapRecord {
   fundingInvoice?: string;
   payoutSats: string;
   refundSats?: string;
+  /** This wallet's invoices for the payout and any refund, kept on the phone. */
+  payoutInvoice?: string;
+  refundInvoice?: string;
 }
 export interface NativeDestinationRequest {
   destination: ServiceDestination;

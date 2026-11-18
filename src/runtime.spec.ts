@@ -280,6 +280,20 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     const restored = (await new RelaySwapEngine(freshPorts).records())[0];
     expect(validateRecord(restored).status).toBe(SwapStatus.SETTLED);
   });
+  it("keeps the wallet's payout invoice on the record across refreshes", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1));
+    const proposed = await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    const bound = await user.bindWalletDestination(proposed);
+    expect(bound.payoutInvoice).toBe(`invoice-${proposed.payoutSats}`);
+    expect(bound.refundInvoice).toBeUndefined();
+    await user.act(proposed, SwapAction.CANCEL);
+    expect((await user.records())[0].payoutInvoice).toBe(bound.payoutInvoice);
+  });
   it("retries the same signed root after restart without creating another coordination", async () => {
     const f = fixture(),
       user = new RelaySwapEngine(f.ports(1));
