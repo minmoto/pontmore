@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import {
   DESK_OFFER_LIFETIME_SECS,
+  deskMarkets,
   deskOffers,
+  deskPaymentDetails,
   Direction,
   signEvent,
   type DeskConfiguration,
@@ -54,5 +56,76 @@ describe("deskOffers", () => {
   it("keeps offers valid for the desk's offer lifetime", () => {
     const [offer] = deskOffers(config(), quote, "50000", now);
     expect(offer.expiresAt).toBe(now + DESK_OFFER_LIFETIME_SECS);
+  });
+});
+
+describe("deskMarkets", () => {
+  it("gives one configuration per currency, sharing fee and limits", () => {
+    const markets = deskMarkets({
+      ...config(),
+      markets: [
+        { currency: "UGX", channels: ["cash_ug_ugx@1"] },
+        { currency: "TZS", channels: [] },
+        { currency: "KES", channels: ["cash_ke_kes@1"] },
+      ],
+    });
+    expect(markets.map((m) => [m.currency, m.channels])).toEqual([
+      ["KES", ["mpesa_phone_ke_kes@1"]],
+      ["UGX", ["cash_ug_ugx@1"]],
+    ]);
+    expect(markets.every((m) => m.marginBps === 200 && !m.markets)).toBe(true);
+  });
+});
+
+describe("deskPaymentDetails", () => {
+  it("uses each channel's own details", () => {
+    const desk = {
+      ...config(),
+      channels: ["mpesa_phone_ke_kes@1", "mpesa_till_ke_kes@1"],
+      channelDetails: { "mpesa_till_ke_kes@1": { till: "123456" } },
+    };
+    expect(deskPaymentDetails(desk, "mpesa_till_ke_kes@1")).toEqual({
+      till: "123456",
+    });
+    expect(deskPaymentDetails(desk, "cash_ke_kes@1")).toEqual({});
+  });
+
+  it("reads older desks' details for their first channel", () => {
+    const desk = { ...config(), paymentDetails: { phone: "+254700000000" } };
+    expect(deskPaymentDetails(desk, "mpesa_phone_ke_kes@1")).toEqual({
+      phone: "+254700000000",
+    });
+  });
+});
+
+describe("desk fiat limits", () => {
+  const limited = (spendableSats: string) =>
+    deskOffers(
+      { ...config(), fiatLimits: { KES: { min: "100", max: "2000" } } },
+      quote,
+      spendableSats,
+      now,
+    );
+
+  it("offers the agent's own range in their currency", () => {
+    const cashOut = limited("1000000").find(
+      (o) => o.direction === Direction.BTC_TO_FIAT,
+    )!;
+    expect([cashOut.minFiat, cashOut.maxFiat]).toEqual(["100", "2000"]);
+  });
+
+  it("caps add money at what the float is worth", () => {
+    const add = limited("10000").find(
+      (o) => o.direction === Direction.FIAT_TO_BTC,
+    )!;
+    expect(add.minFiat).toBe("100");
+    expect(Number(add.maxFiat)).toBeLessThan(2000);
+    expect(Number(add.maxFiat)).toBeGreaterThan(800);
+  });
+
+  it("skips add money when the float is below the smallest amount", () => {
+    expect(
+      limited("100").some((o) => o.direction === Direction.FIAT_TO_BTC),
+    ).toBe(false);
   });
 });

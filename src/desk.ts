@@ -2,6 +2,7 @@ import { Direction } from "./swap";
 import {
   OfferStatus,
   assertEvent,
+  compareDecimal,
   fiatForSats,
   positiveDecimal,
   type OfferTerms,
@@ -18,9 +19,48 @@ export interface DeskConfiguration {
   escrowAddress: string;
   resolver: string;
   fxPubkey: string;
+  /** Details for the first channel, from desks saved before `channelDetails`. */
   paymentDetails: Record<string, string>;
+  /** How customers pay the agent on each channel, keyed by versioned channel. */
+  channelDetails?: Record<string, Record<string, string>>;
   /** Sides the agent serves. Left out, the desk serves both. */
   directions?: Direction[];
+  /** More currencies, each with its own channels, sharing the rest. */
+  markets?: DeskMarket[];
+  /**
+   * Smallest and largest amount per currency, in that currency. A currency
+   * without one uses `minSats` and `maxSats` at the live rate.
+   */
+  fiatLimits?: Record<string, { min: string; max: string }>;
+}
+/** Another currency a desk serves and the channels customers use there. */
+export interface DeskMarket {
+  currency: string;
+  channels: string[];
+}
+/** One configuration per currency the desk serves, the main one first. */
+export function deskMarkets(config: DeskConfiguration): DeskConfiguration[] {
+  return [
+    { ...config, markets: undefined },
+    ...(config.markets ?? [])
+      .filter((m) => m.currency !== config.currency && m.channels.length > 0)
+      .map((m) => ({
+        ...config,
+        currency: m.currency,
+        channels: m.channels,
+        markets: undefined,
+      })),
+  ];
+}
+/** The details a customer needs to pay the agent on a channel. */
+export function deskPaymentDetails(
+  config: DeskConfiguration,
+  channel: string,
+): Record<string, string> {
+  return (
+    config.channelDetails?.[channel] ??
+    (channel === config.channels[0] ? config.paymentDetails : {})
+  );
 }
 /**
  * How long a desk offer stays valid. The desk renews it every minute and
@@ -68,15 +108,35 @@ export function deskOffers(
           (denominator * margin)
         : (numerator * scale * margin) / (denominator * 10000n);
     const price = `${priceScaled / scale}.${(priceScaled % scale).toString().padStart(8, "0")}`;
-    const available = BigInt(spendableSats),
-      configuredMax = BigInt(config.maxSats);
-    const max =
-      direction === Direction.FIAT_TO_BTC && available < configuredMax
-        ? available
-        : configuredMax;
-    if (max < BigInt(config.minSats)) return [];
-    const minFiat = fiatForSats(price, config.minSats, true),
+    const limits = config.fiatLimits?.[config.currency];
+    let minFiat: string, maxFiat: string;
+    if (limits) {
+      if (
+        !positiveDecimal(limits.min) ||
+        !positiveDecimal(limits.max) ||
+        compareDecimal(limits.max, limits.min) < 0
+      )
+        throw new Error("Invalid desk limits");
+      // The float caps how much bitcoin the agent can sell.
+      const float = fiatForSats(price, spendableSats, false);
+      minFiat = limits.min;
+      maxFiat =
+        direction === Direction.FIAT_TO_BTC &&
+        compareDecimal(float, limits.max) < 0
+          ? float
+          : limits.max;
+      if (compareDecimal(maxFiat, minFiat) < 0) return [];
+    } else {
+      const available = BigInt(spendableSats),
+        configuredMax = BigInt(config.maxSats);
+      const max =
+        direction === Direction.FIAT_TO_BTC && available < configuredMax
+          ? available
+          : configuredMax;
+      if (max < BigInt(config.minSats)) return [];
+      minFiat = fiatForSats(price, config.minSats, true);
       maxFiat = fiatForSats(price, max.toString(), false);
+    }
     if (
       !positiveDecimal(minFiat) ||
       !positiveDecimal(maxFiat) ||
