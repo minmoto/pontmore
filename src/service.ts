@@ -62,6 +62,31 @@ export interface NativeSwapRecord {
   /** This wallet's invoices for the payout and any refund, kept on the phone. */
   payoutInvoice?: string;
   refundInvoice?: string;
+  /** Private operator receipt; preserves the fork rather than rewriting its chain. */
+  closure?: Event;
+}
+export const UNFUNDED_CLOSURE = "minmo/unfunded-conflict-closure@1";
+export function validateClosureReceipt(
+  event: Event,
+  root: string,
+  escrow: string,
+): void {
+  assertEvent(event);
+  const data = JSON.parse(event.content);
+  if (
+    event.kind !== 30078 ||
+    event.pubkey !== escrow ||
+    tagValue(event, "d") !== `${UNFUNDED_CLOSURE}:${root}` ||
+    data.version !== UNFUNDED_CLOSURE ||
+    data.root !== root ||
+    !Array.isArray(data.forkIds) ||
+    data.forkIds.length < 2 ||
+    new Set(data.forkIds).size !== data.forkIds.length ||
+    data.forkIds.some(
+      (id: unknown) => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id),
+    )
+  )
+    throw new ProtocolError("closure", "Invalid escrow closure receipt");
 }
 export interface NativeDestinationRequest {
   destination: ServiceDestination;

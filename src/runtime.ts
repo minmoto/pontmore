@@ -45,6 +45,7 @@ export interface StoragePort {
 export interface EscrowPort {
   quote(input: NativeQuoteRequest): Promise<{ quoteBytes: string }>;
   execute(input: NativeExecutionRequest): Promise<NativeExecutionResult>;
+  closeUnfunded?(input: NativeExecutionRequest): Promise<{ closure: Event }>;
 }
 export enum PrivateMessageKind {
   RECORD = "record",
@@ -289,6 +290,22 @@ export class RelaySwapEngine {
             continue;
           const existing = local.find((r) => r.root.id === record.root.id);
           if (!existing) local.push(record);
+          else if (record.closure) {
+            const merged = {
+              ...existing,
+              closure: record.closure,
+              actions: [
+                ...new Map(
+                  [...existing.actions, ...record.actions].map((e) => [
+                    e.id,
+                    e,
+                  ]),
+                ).values(),
+              ],
+            };
+            validateRecord(merged);
+            Object.assign(existing, merged);
+          }
         } else {
           await this.ports.storage.write(
             `private.${message.root}.${message.kind}.${commit(message.bytes).digest}`,
@@ -333,6 +350,8 @@ export class RelaySwapEngine {
     return this.serial(async () => {
       await this.client.flush();
       const current = await this.refresh(record);
+      if (current.closure)
+        throw new ProtocolError("closure", "This request is closed");
       if (action === SwapAction.ACCEPT) {
         const root = parseRoot(current.root);
         if (this.clock() >= root.expiresAt)
@@ -360,12 +379,48 @@ export class RelaySwapEngine {
       this.executeUnlocked(await this.refresh(record), destination, refund),
     );
   }
+  async closeUnfunded(record: NativeSwapRecord): Promise<NativeSwapRecord> {
+    return this.serial(async () => {
+      const current = await this.refresh(record);
+      const state = validateRecord(current);
+      if (![state.root.agent, state.root.customer].includes(this.ports.pubkey))
+        throw new ProtocolError(
+          "closure",
+          "Only a participant can close this request",
+        );
+      if (!state.forked)
+        throw new ProtocolError("closure", "This request is not on hold");
+      if (!current.closure) {
+        if (!this.ports.escrow.closeUnfunded)
+          throw new ProtocolError(
+            "closure",
+            "This escrow service cannot close held requests",
+          );
+        const result = await this.ports.escrow.closeUnfunded({
+          root: current.root,
+          actions: current.actions,
+          quoteBytes: current.quoteBytes,
+        });
+        current.closure = result.closure;
+        validateRecord(current);
+        await this.remember(current);
+      }
+      await this.sendMessage(
+        current,
+        PrivateMessageKind.RECORD,
+        JSON.stringify(current),
+      );
+      return current;
+    });
+  }
   private async executeUnlocked(
     record: NativeSwapRecord,
     destination?: ServiceDestination,
     refund = false,
   ): Promise<NativeSwapRecord> {
     validateRecord(record);
+    if (record.closure)
+      throw new ProtocolError("closure", "This request is closed");
     const response = await this.ports.escrow.execute({
       root: record.root,
       actions: record.actions,
@@ -412,6 +467,9 @@ export class RelaySwapEngine {
             ? state.root.agent
             : state.root.customer;
       if (
+        state.forked ||
+        state.disputed ||
+        current.closure ||
         provider !== this.ports.pubkey ||
         state.status !== SwapStatus.ACCEPTED ||
         !current.fundingInvoice
@@ -538,6 +596,7 @@ export class RelaySwapEngine {
       ...record,
       payoutInvoice: record.payoutInvoice ?? local?.payoutInvoice,
       refundInvoice: record.refundInvoice ?? local?.refundInvoice,
+      closure: local?.closure ?? record.closure,
       actions: [
         ...new Map(
           [...record.actions, ...(local?.actions ?? []), ...events].map((e) => [

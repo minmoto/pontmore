@@ -20,6 +20,13 @@ connections merely by importing the package. Private-key callbacks must zero
 temporary key material after signing. Persistent storage must protect private
 records; the portable engine does not choose a platform storage implementation.
 
+`RelaySwapEngine.closeUnfunded` uses an optional escrow port for Minmo's private
+unfunded-conflict closure receipt. The host must confirm expired, conclusively
+failed funding before signing it. The runtime verifies the bound escrow's
+signature, keeps the conflicting actions, and shares the receipt through the
+private record transport. Reconstruction remains forked; UI history may show
+the operator closure. Closed records cannot fund or execute again.
+
 The `pontmore/swap@1` implementation is experimental. Passing local tests is not
 an interoperability claim; independent implementations and conformance vectors
 remain necessary before making one.

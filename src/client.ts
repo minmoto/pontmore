@@ -17,6 +17,7 @@ import {
 } from "./swap";
 import { SERVICE_VERSION, SwapAction } from "./constants";
 import type { Event, EventTemplate } from "./nostr";
+import { validateClosureReceipt } from "./service";
 import type {
   NativeQuote,
   NativeQuoteRequest,
@@ -74,7 +75,22 @@ export function validateRecord(record: NativeSwapRecord): SwapState {
     !verifyCommitment(record.privateTermsBytes, quote.privateTerms)
   )
     throw new ProtocolError("quote", "Record does not match its signed quote");
-  return reconstruct(root, record.actions);
+  const state = reconstruct(root, record.actions);
+  if (record.closure) {
+    validateClosureReceipt(record.closure, root.id, root.escrow);
+    const receipt = JSON.parse(record.closure.content);
+    if (
+      !state.forked ||
+      !receipt.forkIds.every((id: string) =>
+        record.actions.some((event) => event.id === id),
+      )
+    )
+      throw new ProtocolError(
+        "closure",
+        "Closure does not match the conflicting updates",
+      );
+  }
+  return state;
 }
 
 export class CoordinationClient {

@@ -11,6 +11,7 @@ import {
   SWAP_PROFILE,
   SwapAction,
   SwapStatus,
+  UNFUNDED_CLOSURE,
   actionTemplate,
   commit,
   offerTemplate,
@@ -219,6 +220,57 @@ function fixture() {
   };
 }
 describe("portable relay runtime without a Minmo coordination API", () => {
+  it("preserves a held fork and shares only a verified private closure receipt", async () => {
+    const f = fixture();
+    const user = new RelaySwapEngine(f.ports(1));
+    const proposed = await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    const agentPorts = f.ports(0);
+    let receiptSigner = 0;
+    agentPorts.escrow.closeUnfunded = async (input) => ({
+      closure: signEvent(
+        {
+          kind: 30078,
+          created_at: time + 10,
+          tags: [["d", `${UNFUNDED_CLOSURE}:${input.root.id}`]],
+          content: JSON.stringify({
+            version: UNFUNDED_CLOSURE,
+            root: input.root.id,
+            forkIds: validateRecord({ ...proposed, actions: input.actions })
+              .forkIds,
+          }),
+        },
+        secrets[receiptSigner],
+      ),
+    });
+    const desk = new RelaySwapEngine(agentPorts);
+    const accepted = await desk.act(proposed, SwapAction.ACCEPT);
+    const tip = validateRecord(accepted).tip;
+    for (const signer of [0, 1])
+      f.publicEvents.push(
+        signEvent(
+          actionTemplate(proposed.root.id, tip, SwapAction.CANCEL, time + 3),
+          secrets[signer],
+        ),
+      );
+    const held = (await desk.records())[0];
+    expect(validateRecord(held).forked).toBe(true);
+    await expect(desk.closeUnfunded(held)).rejects.toThrow("closure receipt");
+    expect((await desk.records())[0].closure).toBeUndefined();
+    receiptSigner = 2;
+    const closed = await desk.closeUnfunded(held);
+    expect(closed.actions).toHaveLength(3);
+    expect(validateRecord(closed).forked).toBe(true);
+    expect((await user.records())[0].closure?.id).toBe(closed.closure?.id);
+    const restarted = new RelaySwapEngine(agentPorts);
+    expect((await restarted.records())[0].closure?.id).toBe(closed.closure?.id);
+    await expect(restarted.fund(held)).rejects.toThrow("closed");
+    expect(f.payments()).toBe(0);
+    expect(f.publicEvents.some((e) => e.kind === 30078)).toBe(false);
+  });
   it("says a request expired when the agent accepts too late", async () => {
     const f = fixture(),
       user = new RelaySwapEngine(f.ports(1)),
