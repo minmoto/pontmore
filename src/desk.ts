@@ -19,7 +19,14 @@ export interface DeskConfiguration {
   resolver: string;
   fxPubkey: string;
   paymentDetails: Record<string, string>;
+  /** Sides the agent serves. Left out, the desk serves both. */
+  directions?: Direction[];
 }
+/**
+ * How long a desk offer stays valid. The desk renews it every minute and
+ * withdraws it when the agent closes, so this only bounds a vanished phone.
+ */
+export const DESK_OFFER_LIFETIME_SECS = 10 * 60;
 /** Commercial policy belongs to the agent. The FX operator supplies only a signed base rate. */
 export function deskOffers(
   config: DeskConfiguration,
@@ -52,7 +59,9 @@ export function deskOffers(
     denominator = 10n ** BigInt(fraction.length),
     scale = 100_000_000n;
   const margin = BigInt(10000 - config.marginBps);
+  const served = config.directions ?? Object.values(Direction);
   return Object.values(Direction).flatMap((direction) => {
+    if (!served.includes(direction)) return [];
     const priceScaled =
       direction === Direction.FIAT_TO_BTC
         ? (numerator * scale * 10000n + denominator * margin - 1n) /
@@ -86,7 +95,7 @@ export function deskOffers(
         layer: "lightning",
         descriptorAddress: config.escrowAddress,
         resolver: config.resolver,
-        expiresAt: now + 180,
+        expiresAt: now + DESK_OFFER_LIFETIME_SECS,
         status: OfferStatus.PENDING,
         automated: false,
       },
