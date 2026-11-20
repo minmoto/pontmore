@@ -58,15 +58,33 @@ export function verifyEvent(event: Event): boolean {
       return false;
     return (
       event.id === eventHash(event) &&
-      schnorr.verify(
-        hexToBytes(event.sig),
-        hexToBytes(event.id),
-        hexToBytes(event.pubkey),
-      )
+      signatureValid(event.sig, event.id, event.pubkey)
     );
   } catch {
     return false;
   }
+}
+
+// Clients re-read the same records on every refresh. A Schnorr check is the
+// same for the same signature, id and key, so a good one is remembered; the
+// id is still hashed from the content above, so altered content never
+// reuses it.
+const VERIFIED_LIMIT = 4096;
+const verified = new Set<string>();
+function signatureValid(sig: string, id: string, pubkey: string): boolean {
+  const key = `${pubkey}:${id}:${sig}`;
+  if (verified.has(key)) return true;
+  const valid = schnorr.verify(
+    hexToBytes(sig),
+    hexToBytes(id),
+    hexToBytes(pubkey),
+  );
+  if (valid) {
+    if (verified.size >= VERIFIED_LIMIT)
+      verified.delete(verified.values().next().value as string);
+    verified.add(key);
+  }
+  return valid;
 }
 export function signEvent(template: EventTemplate, secret: Uint8Array): Event {
   const event = {
