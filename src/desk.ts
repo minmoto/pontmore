@@ -32,6 +32,11 @@ export interface DeskConfiguration {
    * without one uses `minSats` and `maxSats` at the live rate.
    */
   fiatLimits?: Record<string, { min: string; max: string }>;
+  /**
+   * Channels the agent pays and confirms by hand where Minmo could automate
+   * them. Automation is on everywhere else. Private: never in offers.
+   */
+  manualChannels?: string[];
 }
 /** Another currency a desk serves and the channels customers use there. */
 export interface DeskMarket {
