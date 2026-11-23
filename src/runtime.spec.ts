@@ -23,6 +23,7 @@ import {
   type Event,
   type OpenedPeerMessage,
   type PeerMessage,
+  type NativeQuoteRequest,
   type NativeSwapRecord,
   type RuntimePorts,
   type StoragePort,
@@ -91,7 +92,8 @@ function memory(): StoragePort {
 }
 function fixture() {
   const publicEvents: Event[] = [descriptor, offer],
-    mailbox: { sender: string; message: PeerMessage }[] = [];
+    mailbox: { sender: string; message: PeerMessage }[] = [],
+    quoteRequests: NativeQuoteRequest[] = [];
   const stores = [memory(), memory()];
   let publicationFailure = false,
     funded = false,
@@ -135,6 +137,7 @@ function fixture() {
     },
     escrow: {
       quote: async (input) => {
+        quoteRequests.push(input);
         const terms = {
           direction: Direction.FIAT_TO_BTC,
           fiat: { currency: "KES", amount: input.fiatAmount },
@@ -158,6 +161,9 @@ function fixture() {
           feeBps: 20,
           policyVersion: 1,
           privateTerms: input.privateTerms,
+          ...(input.destination
+            ? { sealedDestination: `sealed:${input.destination.value}` }
+            : {}),
         };
         return {
           quoteBytes: JSON.stringify(
@@ -214,6 +220,7 @@ function fixture() {
       publicationFailure = fail;
     },
     payments: () => payments,
+    quoteRequests,
     setNow: (t: number) => {
       now = t;
     },
@@ -380,6 +387,55 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     expect(state.paymentReference).toEqual(
       validateRecord(sent).paymentReference,
     );
+  });
+  it("seals a destination given at the start into the signed quote", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1));
+    const quoted = (p: { quoteBytes: string }) =>
+      JSON.parse(JSON.parse(p.quoteBytes).content).sealedDestination;
+    const input = {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    };
+    const address = await user.prepare(offer, {
+      ...input,
+      destination: { type: "lightning_address", value: "me@example.com" },
+    });
+    expect(f.quoteRequests).toHaveLength(1);
+    expect(quoted(address)).toBe("sealed:me@example.com");
+
+    // A wallet invoice needs the quoted amount first, so it quotes twice.
+    const wallet = await user.prepare(offer, {
+      ...input,
+      walletDestination: true,
+    });
+    expect(f.quoteRequests.slice(1).map((r) => r.destination)).toEqual([
+      undefined,
+      { type: "lightning_invoice", value: "invoice-9980" },
+    ]);
+    expect(quoted(wallet)).toBe("sealed:invoice-9980");
+    const record = await user.proposePrepared(wallet);
+    expect(
+      JSON.parse(JSON.parse(record.quoteBytes).content).sealedDestination,
+    ).toBe("sealed:invoice-9980");
+  });
+  it("still starts the swap when the wallet can't make an invoice", async () => {
+    const f = fixture(),
+      ports = f.ports(1);
+    ports.wallet.createInvoice = async () => {
+      throw new Error("wallet offline");
+    };
+    const prepared = await new RelaySwapEngine(ports).prepare(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+      walletDestination: true,
+    });
+    expect(f.quoteRequests).toHaveLength(1);
+    expect(
+      JSON.parse(JSON.parse(prepared.quoteBytes).content).sealedDestination,
+    ).toBeUndefined();
   });
   it("keeps the wallet's payout invoice on the record across refreshes", async () => {
     const f = fixture(),

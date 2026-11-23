@@ -28,6 +28,12 @@ export interface NativeQuote {
   feeBps: number;
   policyVersion: number;
   privateTerms: ReturnType<typeof commit>;
+  /**
+   * The customer's destination from the quote request, encrypted by and for
+   * the escrow (NIP-44). Opaque to everyone else; a destination bound later
+   * through execution replaces it.
+   */
+  sealedDestination?: string;
 }
 export interface NativeQuoteRequest {
   offer: Event;
@@ -36,6 +42,12 @@ export interface NativeQuoteRequest {
   channel: string;
   /** The service receives a commitment, never the private payment instructions. */
   privateTerms: ReturnType<typeof commit>;
+  /**
+   * The customer's own bitcoin destination, given at the start: the payout
+   * when adding money, the refund when cashing out. The escrow seals it into
+   * the signed quote, so it can pay without the customer coming back.
+   */
+  destination?: ServiceDestination;
 }
 export interface NativeExecutionRequest {
   root: Event;

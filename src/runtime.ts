@@ -20,6 +20,7 @@ import { type Event } from "./nostr";
 import type {
   NativeExecutionRequest,
   NativeExecutionResult,
+  NativeQuote,
   NativeQuoteRequest,
   NativeSwapRecord,
   ServiceDestination,
@@ -92,6 +93,15 @@ export interface RuntimePorts {
   escrow: EscrowPort;
   wallet: WalletPort;
   clock?: () => number;
+}
+export interface PrepareInput {
+  fiatAmount: string;
+  channel: string;
+  paymentDetails: Record<string, string>;
+  /** The customer's payout (add money) or refund (cash out) destination. */
+  destination?: ServiceDestination;
+  /** Use an invoice from this wallet's port as the destination. */
+  walletDestination?: boolean;
 }
 export interface PreparedSwap {
   offer: Event;
@@ -206,36 +216,48 @@ export class RelaySwapEngine {
     parseDescriptor(valid[0], this.clock());
     return valid[0];
   }
-  async propose(
-    offer: Event,
-    input: {
-      fiatAmount: string;
-      channel: string;
-      paymentDetails: Record<string, string>;
-    },
-  ): Promise<NativeSwapRecord> {
+  async propose(offer: Event, input: PrepareInput): Promise<NativeSwapRecord> {
     return this.proposePrepared(await this.prepare(offer, input));
   }
-  async prepare(
-    offer: Event,
-    input: {
-      fiatAmount: string;
-      channel: string;
-      paymentDetails: Record<string, string>;
-    },
-  ): Promise<PreparedSwap> {
+  /**
+   * Quotes a swap. A destination given here is sealed into the escrow's
+   * signed quote, so the escrow can pay out (or refund) without the customer
+   * coming back. `walletDestination` asks this wallet for an invoice of the
+   * exact quoted amount instead; if the wallet can't make one, the swap goes
+   * ahead and the destination can still be given later.
+   */
+  async prepare(offer: Event, input: PrepareInput): Promise<PreparedSwap> {
     const parsed = parseOffer(offer, this.clock()),
       descriptor = await this.descriptor(parsed.descriptorAddress);
     const privateTermsBytes = JSON.stringify({
       paymentDetails: input.paymentDetails,
     });
-    const response = await this.ports.escrow.quote({
+    const request = {
       offer,
       customer: this.ports.pubkey,
       fiatAmount: input.fiatAmount,
       channel: input.channel,
       privateTerms: commit(privateTermsBytes),
-    });
+    };
+    let destination = input.destination;
+    let response = destination
+      ? await this.ports.escrow.quote({ ...request, destination })
+      : await this.ports.escrow.quote(request);
+    if (!destination && input.walletDestination) {
+      try {
+        const sats = (
+          JSON.parse(JSON.parse(response.quoteBytes).content) as NativeQuote
+        ).payoutSats;
+        destination = {
+          type: "lightning_invoice",
+          value: await this.ports.wallet.createInvoice(sats),
+        };
+      } catch {
+        destination = undefined;
+      }
+      if (destination)
+        response = await this.ports.escrow.quote({ ...request, destination });
+    }
     return { offer, descriptor, ...response, privateTermsBytes };
   }
   async proposePrepared(prepared: PreparedSwap): Promise<NativeSwapRecord> {
