@@ -7,6 +7,7 @@ import {
   OfferStatus,
   PaymentOutcome,
   RelaySwapEngine,
+  SENDER_SENT_REFERENCE,
   SERVICE_VERSION,
   SWAP_PROFILE,
   SwapAction,
@@ -361,6 +362,28 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     expect(validateRecord(late).status).toBe(SwapStatus.SETTLED);
     expect(validateRecord(late).rejected).toHaveLength(0);
     expect(f.payments()).toBe(1);
+  });
+  it("lets the payer say it paid without giving a code", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    let accepted = await desk.act((await desk.records())[0], SwapAction.ACCEPT);
+    accepted = await desk.fund(accepted);
+    const sent = await user.recordFiatSent((await user.records())[0]);
+    expect(validateRecord(sent).status).toBe(SwapStatus.FIAT_SENT);
+    expect(validateRecord(sent).paymentReference).toEqual(
+      commit(
+        JSON.stringify({
+          root: sent.root.id,
+          reference: SENDER_SENT_REFERENCE,
+        }),
+      ),
+    );
   });
   it("confirms the sender's own reference when fiat_sent came first", async () => {
     const f = fixture(),

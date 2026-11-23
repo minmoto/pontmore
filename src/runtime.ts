@@ -28,6 +28,8 @@ import type {
 
 /** Private receipt text when a receiver confirms early without its own code. */
 export const RECEIVER_CONFIRMED_REFERENCE = "received-by-fiat-receiver";
+/** Private receipt text when the payer says it paid without giving a code. */
+export const SENDER_SENT_REFERENCE = "sent-by-fiat-sender";
 
 export interface RelayFilter {
   ids?: string[];
@@ -559,11 +561,14 @@ export class RelaySwapEngine {
    */
   async recordFiatSent(
     record: NativeSwapRecord,
-    reference: string,
+    reference?: string,
   ): Promise<NativeSwapRecord> {
     const current = await this.refresh(record);
     if (validateRecord(current).status !== SwapStatus.SECURED) return current;
-    const commitment = await this.sendReceipt(current, reference);
+    const commitment = await this.sendReceipt(
+      current,
+      reference?.trim() || SENDER_SENT_REFERENCE,
+    );
     return this.act(current, SwapAction.FIAT_SENT, {
       payment_reference: commitment,
     });
