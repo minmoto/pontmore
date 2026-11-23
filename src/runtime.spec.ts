@@ -332,6 +332,55 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     const restored = (await new RelaySwapEngine(freshPorts).records())[0];
     expect(validateRecord(restored).status).toBe(SwapStatus.SETTLED);
   });
+  it("lets the fiat receiver settle before the sender claims payment, and skips the sender's late claim", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    const proposed = await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    let accepted = await desk.act((await desk.records())[0], SwapAction.ACCEPT);
+    accepted = await desk.fund(accepted);
+    const settling = await desk.confirmFiatReceived(accepted, "QWE123ABC");
+    const state = validateRecord(settling);
+    expect(state.status).toBe(SwapStatus.SETTLEMENT_AUTHORIZED);
+    expect(state.chain.map((a) => a.action)).not.toContain(
+      SwapAction.FIAT_SENT,
+    );
+    await desk.execute(settling);
+    const late = await user.recordFiatSent(proposed, "QWE123ABC");
+    expect(validateRecord(late).status).toBe(SwapStatus.SETTLED);
+    expect(validateRecord(late).rejected).toHaveLength(0);
+    expect(f.payments()).toBe(1);
+  });
+  it("confirms the sender's own reference when fiat_sent came first", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    let accepted = await desk.act((await desk.records())[0], SwapAction.ACCEPT);
+    accepted = await desk.fund(accepted);
+    const sent = await user.recordFiatSent(
+      (await user.records())[0],
+      "QWE123ABC",
+    );
+    expect(validateRecord(sent).status).toBe(SwapStatus.FIAT_SENT);
+    const settling = await desk.confirmFiatReceived(
+      (await desk.records())[0],
+      "ignored-when-sender-named-it",
+    );
+    const state = validateRecord(settling);
+    expect(state.status).toBe(SwapStatus.SETTLEMENT_AUTHORIZED);
+    expect(state.paymentReference).toEqual(
+      validateRecord(sent).paymentReference,
+    );
+  });
   it("keeps the wallet's payout invoice on the record across refreshes", async () => {
     const f = fixture(),
       user = new RelaySwapEngine(f.ports(1));

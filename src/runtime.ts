@@ -25,6 +25,9 @@ import type {
   ServiceDestination,
 } from "./service";
 
+/** Private receipt text when a receiver confirms early without its own code. */
+export const RECEIVER_CONFIRMED_REFERENCE = "received-by-fiat-receiver";
+
 export interface RelayFilter {
   ids?: string[];
   kinds?: number[];
@@ -526,6 +529,49 @@ export class RelaySwapEngine {
     const bytes = JSON.stringify({ paymentDetails: details });
     await this.sendMessage(record, PrivateMessageKind.INSTRUCTIONS, bytes);
     return commit(bytes);
+  }
+  /**
+   * Fiat sender: claim the payment as sent. If the receiver already confirmed
+   * it (Minmo's early confirmation, see DEVIATIONS.md), nothing is published:
+   * a late fiat_sent would be invalid, and racing one would fork the chain.
+   */
+  async recordFiatSent(
+    record: NativeSwapRecord,
+    reference: string,
+  ): Promise<NativeSwapRecord> {
+    const current = await this.refresh(record);
+    if (validateRecord(current).status !== SwapStatus.SECURED) return current;
+    const commitment = await this.sendReceipt(current, reference);
+    return this.act(current, SwapAction.FIAT_SENT, {
+      payment_reference: commitment,
+    });
+  }
+  /**
+   * Fiat receiver: confirm the payment and authorize settlement. After the
+   * sender's fiat_sent this confirms their reference. Straight from secured
+   * (Minmo's early confirmation, see DEVIATIONS.md) the receiver commits its
+   * own reference, such as the provider's transaction code.
+   */
+  async confirmFiatReceived(
+    record: NativeSwapRecord,
+    reference?: string,
+  ): Promise<NativeSwapRecord> {
+    let current = await this.refresh(record);
+    const state = validateRecord(current);
+    if (state.status === SwapStatus.SECURED) {
+      const commitment = await this.sendReceipt(
+        current,
+        reference?.trim() || RECEIVER_CONFIRMED_REFERENCE,
+      );
+      current = await this.act(current, SwapAction.FIAT_CONFIRMED, {
+        payment_reference: commitment,
+      });
+    } else if (state.status === SwapStatus.FIAT_SENT) {
+      current = await this.act(current, SwapAction.FIAT_CONFIRMED, {
+        payment_reference: state.paymentReference,
+      });
+    }
+    return this.act(current, SwapAction.AUTHORIZE_SETTLEMENT);
   }
   async sendReceipt(
     record: NativeSwapRecord,

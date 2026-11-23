@@ -534,17 +534,27 @@ function step(state: SwapState, a: ParsedAction): Step {
     case "swap/fiat_confirmed": {
       if (signer !== fiatReceiver(root))
         return fail("only the fiat receiver confirms");
-      if (state.status !== SwapStatus.FIAT_SENT)
-        return fail("no fiat_sent to confirm");
+      // Minmo deviation from pontmore/swap@1 (see DEVIATIONS.md): the fiat
+      // receiver may confirm receipt straight from secured, without waiting
+      // for the sender's fiat_sent, and then names the payment itself.
+      if (
+        state.status !== SwapStatus.SECURED &&
+        state.status !== SwapStatus.FIAT_SENT
+      )
+        return fail("not secured");
       if (t >= fiat_confirm_by) return fail("after fiat_confirm_by");
       if (
         !a.data ||
         Object.keys(a.data).some((key) => key !== "payment_reference")
       )
         return fail("invalid public payment data");
-      if (
-        !samePaymentReference(a.data?.payment_reference, state.paymentReference)
-      )
+      const ref = a.data?.payment_reference;
+      if (state.status === SwapStatus.SECURED) {
+        if (!validPaymentReference(ref))
+          return fail("invalid payment_reference");
+        return to(SwapStatus.FIAT_CONFIRMED, { paymentReference: ref });
+      }
+      if (!samePaymentReference(ref, state.paymentReference))
         return fail("payment_reference mismatch");
       return to(SwapStatus.FIAT_CONFIRMED);
     }

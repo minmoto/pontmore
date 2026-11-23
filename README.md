@@ -29,7 +29,9 @@ the operator closure. Closed records cannot fund or execute again.
 
 The `pontmore/swap@1` implementation is experimental. Passing local tests is not
 an interoperability claim; independent implementations and conformance vectors
-remain necessary before making one.
+remain necessary before making one. Where Minmo deliberately departs from the
+published profiles, such as letting the fiat receiver confirm before the sender
+claims payment, the deviation is recorded in [DEVIATIONS.md](./DEVIATIONS.md).
 
 ```bash
 npm run build --workspace=@minmo/pontmore

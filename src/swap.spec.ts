@@ -116,6 +116,97 @@ describe("experimental Pontmore native coordination", () => {
       expect(f.state().status).toBe(SwapStatus.REFUNDED);
     });
   }
+  describe("Minmo deviation: receiver confirms before fiat_sent", () => {
+    for (const direction of Object.values(Direction)) {
+      const sender = direction === Direction.FIAT_TO_BTC ? 1 : 0,
+        receiver = 1 - sender;
+      it(`settles ${direction} when the receiver confirms straight from secured`, () => {
+        const f = fixture(direction);
+        f.append(SwapAction.ACCEPT, 0);
+        f.append(SwapAction.SECURE, 2);
+        f.append(SwapAction.FIAT_CONFIRMED, receiver, {
+          payment_reference: commit("provider receipt"),
+        });
+        expect(f.state().status).toBe(SwapStatus.FIAT_CONFIRMED);
+        expect(f.state().paymentReference).toEqual(commit("provider receipt"));
+        f.append(SwapAction.AUTHORIZE_SETTLEMENT, receiver);
+        f.append(SwapAction.SETTLE, 2);
+        expect(f.state().status).toBe(SwapStatus.SETTLED);
+        expect(f.state().rejected).toHaveLength(0);
+      });
+      it(`rejects a late fiat_sent and refunds after an early ${direction} confirmation`, () => {
+        const f = fixture(direction);
+        f.append(SwapAction.ACCEPT, 0);
+        f.append(SwapAction.SECURE, 2);
+        f.append(SwapAction.FIAT_CONFIRMED, receiver, {
+          payment_reference: "MPESA-QWE123",
+        });
+        f.append(SwapAction.FIAT_SENT, sender, {
+          payment_reference: "MPESA-QWE123",
+        });
+        expect(f.state().status).toBe(SwapStatus.FIAT_CONFIRMED);
+        expect(f.state().rejected).toHaveLength(1);
+
+        const g = fixture(direction);
+        g.append(SwapAction.ACCEPT, 0);
+        g.append(SwapAction.SECURE, 2);
+        g.append(SwapAction.FIAT_CONFIRMED, receiver, {
+          payment_reference: "MPESA-QWE123",
+        });
+        // The bitcoin provider is the fiat receiver in both directions.
+        g.append(
+          SwapAction.AUTHORIZE_REFUND,
+          receiver,
+          undefined,
+          timestamp + 700,
+        );
+        expect(g.state().status).toBe(SwapStatus.FIAT_CONFIRMED);
+        expect(g.state().rejected).toHaveLength(1);
+      });
+    }
+    it("still lets only the fiat receiver confirm from secured", () => {
+      const f = fixture();
+      f.append(SwapAction.ACCEPT, 0);
+      f.append(SwapAction.SECURE, 2);
+      f.append(SwapAction.FIAT_CONFIRMED, 1, {
+        payment_reference: "MPESA-QWE123",
+      });
+      expect(f.state().status).toBe(SwapStatus.SECURED);
+      expect(f.state().rejected).toHaveLength(1);
+    });
+    it("requires a valid reference and the deadline when confirming from secured", () => {
+      for (const [data, at] of [
+        [{ payment_reference: "254712345678 paid" }, undefined],
+        [{}, undefined],
+        [{ payment_reference: "MPESA-QWE123", note: "x" }, undefined],
+        [{ payment_reference: "MPESA-QWE123" }, timestamp + 1200],
+      ] as const) {
+        const f = fixture();
+        f.append(SwapAction.ACCEPT, 0);
+        f.append(SwapAction.SECURE, 2);
+        f.append(SwapAction.FIAT_CONFIRMED, 0, { ...data }, at);
+        expect(f.state().status).toBe(SwapStatus.SECURED);
+      }
+    });
+    it("still requires the sender's reference once fiat_sent is recorded", () => {
+      const f = fixture();
+      f.append(SwapAction.ACCEPT, 0);
+      f.append(SwapAction.SECURE, 2);
+      f.append(SwapAction.FIAT_SENT, 1, { payment_reference: "MPESA-AAA111" });
+      f.append(SwapAction.FIAT_CONFIRMED, 0, {
+        payment_reference: "MPESA-BBB222",
+      });
+      expect(f.state().status).toBe(SwapStatus.FIAT_SENT);
+    });
+    it("cannot confirm before the escrow is secured", () => {
+      const f = fixture();
+      f.append(SwapAction.ACCEPT, 0);
+      f.append(SwapAction.FIAT_CONFIRMED, 0, {
+        payment_reference: "MPESA-QWE123",
+      });
+      expect(f.state().status).toBe(SwapStatus.ACCEPTED);
+    });
+  });
   it("rejects forged, altered and unauthorized actions", () => {
     const f = fixture();
     f.append(SwapAction.ACCEPT, 1);
