@@ -93,6 +93,9 @@ export function validateRecord(record: NativeSwapRecord): SwapState {
   return state;
 }
 
+/** The longest window to accept a quoted request this client trusts. */
+export const MAX_QUOTE_WINDOW_SECS = 30 * 60;
+
 export class CoordinationClient {
   constructor(
     private readonly sign: EventSigner,
@@ -139,8 +142,10 @@ export class CoordinationClient {
       quote.resolver !== offer.resolver ||
       quote.descriptorAddress !== offer.descriptorAddress ||
       quote.descriptorId !== descriptor.id ||
+      // The service gives a fixed window to accept, which may outlast the
+      // offer; it only had to be live when quoted.
       quote.expiresAt <= this.clock() ||
-      quote.expiresAt > offer.expiresAt ||
+      quote.expiresAt > this.clock() + MAX_QUOTE_WINDOW_SECS ||
       quote.terms.direction !== offer.direction ||
       quote.terms.fiat.currency !== offer.currency ||
       quote.terms.bitcoin.amount !==

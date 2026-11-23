@@ -7,6 +7,7 @@ import {
   OfferStatus,
   PaymentOutcome,
   RelaySwapEngine,
+  MAX_QUOTE_WINDOW_SECS,
   SENDER_SENT_REFERENCE,
   SERVICE_VERSION,
   SWAP_PROFILE,
@@ -99,6 +100,7 @@ function fixture() {
   let publicationFailure = false,
     funded = false,
     payments = 0,
+    quoteExpiresAt = time + 120,
     now = time + 1;
   const ports = (identity: number): RuntimePorts => ({
     pubkey: pubkeys[identity],
@@ -156,7 +158,7 @@ function fixture() {
           offerId: offer.id,
           descriptorId: descriptor.id,
           descriptorAddress: `30361:${escrow}:test`,
-          expiresAt: time + 120,
+          expiresAt: quoteExpiresAt,
           payoutSats: "9980",
           feeSats: "20",
           feeBps: 20,
@@ -224,6 +226,9 @@ function fixture() {
     quoteRequests,
     setNow: (t: number) => {
       now = t;
+    },
+    setQuoteExpiresAt: (t: number) => {
+      quoteExpiresAt = t;
     },
   };
 }
@@ -409,6 +414,23 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     expect(state.status).toBe(SwapStatus.SETTLEMENT_AUTHORIZED);
     expect(state.paymentReference).toEqual(
       validateRecord(sent).paymentReference,
+    );
+  });
+  it("takes a quote whose accept window outlasts the offer", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1));
+    const input = {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    };
+    // The offer expires at time + 180; the service gives five minutes.
+    f.setQuoteExpiresAt(time + 1 + 300);
+    const record = await user.propose(offer, input);
+    expect(parseRoot(record.root).expiresAt).toBe(time + 301);
+    f.setQuoteExpiresAt(time + 1 + MAX_QUOTE_WINDOW_SECS + 1);
+    await expect(user.propose(offer, input)).rejects.toThrow(
+      "Quote is incompatible",
     );
   });
   it("seals a destination given at the start into the signed quote", async () => {
