@@ -108,6 +108,9 @@ export function offerTemplate(
     ],
   };
 }
+/** The longest an offer may last: clients reject anything longer. */
+export const MAX_OFFER_LIFETIME_SECS = 30 * 60;
+
 export function parseOffer(
   event: Event,
   now: number,
@@ -156,7 +159,7 @@ export function parseOffer(
     !hexKey(resolvers[0][1]) ||
     !Number.isSafeInteger(expiresAt) ||
     expiresAt <= event.created_at ||
-    expiresAt > event.created_at + 1800 ||
+    expiresAt > event.created_at + MAX_OFFER_LIFETIME_SECS ||
     event.created_at > now + 30 ||
     (!allowExpired && (expiresAt <= now || status !== OfferStatus.PENDING)) ||
     !Object.values(OfferStatus).includes(status as OfferStatus) ||
