@@ -30,6 +30,10 @@ import type {
 export const RECEIVER_CONFIRMED_REFERENCE = "received-by-fiat-receiver";
 /** Private receipt text when the payer says it paid without giving a code. */
 export const SENDER_SENT_REFERENCE = "sent-by-fiat-sender";
+/** How long a fetched escrow descriptor is reused before reading it again. */
+export const DESCRIPTOR_CACHE_SECS = 5 * 60;
+/** How long an escrow funding invoice counts as just given, so it's paid as is. */
+export const FRESH_INVOICE_SECS = 60;
 
 export interface RelayFilter {
   ids?: string[];
@@ -120,6 +124,12 @@ export class RelaySwapEngine {
   readonly client: CoordinationClient;
   private readonly clock: () => number;
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly descriptors = new Map<
+    string,
+    { event: Event; at: number }
+  >();
+  /** When the escrow last handed this engine each swap's funding invoice. */
+  private readonly invoicesFetched = new Map<string, number>();
   constructor(private readonly ports: RuntimePorts) {
     this.clock = ports.clock ?? (() => Math.floor(Date.now() / 1000));
     const outbox: CoordinationOutbox = {
@@ -186,6 +196,16 @@ export class RelaySwapEngine {
     return matchOffers(events, input, now);
   }
   async descriptor(address: string): Promise<Event> {
+    // A descriptor changes rarely; accepting shouldn't wait on the relays
+    // for one this engine read minutes ago.
+    const cached = this.descriptors.get(address);
+    if (cached && this.clock() - cached.at < DESCRIPTOR_CACHE_SECS)
+      return cached.event;
+    const event = await this.fetchDescriptor(address);
+    this.descriptors.set(address, { event, at: this.clock() });
+    return event;
+  }
+  private async fetchDescriptor(address: string): Promise<Event> {
     const [kind, pubkey, ...parts] = address.split(":"),
       id = parts.join(":");
     if (
@@ -393,8 +413,12 @@ export class RelaySwapEngine {
             "The escrow service changed since this request was made",
           );
       }
-      await this.client.act(current, action, data);
-      return this.refresh(current);
+      // The new step is ours: keep it without reading the relays again.
+      const event = await this.client.act(current, action, data);
+      const next = { ...current, actions: [...current.actions, event] };
+      validateRecord(next);
+      await this.remember(next);
+      return next;
     });
   }
   async execute(
@@ -444,6 +468,7 @@ export class RelaySwapEngine {
     record: NativeSwapRecord,
     destination?: ServiceDestination,
     refund = false,
+    paid = false,
   ): Promise<NativeSwapRecord> {
     validateRecord(record);
     if (record.closure)
@@ -453,6 +478,7 @@ export class RelaySwapEngine {
       actions: record.actions,
       quoteBytes: record.quoteBytes,
       ...(destination ? { destination, refund } : {}),
+      ...(paid ? { paid: true } : {}),
     });
     for (const event of response.events) {
       assertEvent(event);
@@ -467,6 +493,8 @@ export class RelaySwapEngine {
       await this.ports.relays.publish(event);
     }
     record.fundingInvoice = response.fundingInvoice ?? record.fundingInvoice;
+    if (response.fundingInvoice)
+      this.invoicesFetched.set(record.root.id, this.clock());
     record.refundSats = response.refundSats;
     await this.remember(record);
     return record;
@@ -487,7 +515,16 @@ export class RelaySwapEngine {
   }
   async fund(record: NativeSwapRecord): Promise<NativeSwapRecord> {
     return this.serial(async () => {
-      let current = await this.executeUnlocked(await this.refresh(record));
+      let current = await this.refresh(record);
+      // The escrow gave its invoice moments ago (the step before funding):
+      // pay it rather than asking again.
+      const fetchedAt = this.invoicesFetched.get(current.root.id);
+      const fresh =
+        !!current.fundingInvoice &&
+        fetchedAt !== undefined &&
+        this.clock() - fetchedAt < FRESH_INVOICE_SECS &&
+        validateRecord(current).status === SwapStatus.ACCEPTED;
+      if (!fresh) current = await this.executeUnlocked(current);
       const state = validateRecord(current),
         provider =
           state.root.terms.direction === "fiat_to_btc"
@@ -543,7 +580,8 @@ export class RelaySwapEngine {
             "Payment has not completed; check its outcome before retrying",
           );
       }
-      return this.executeUnlocked(current);
+      // Just paid: the escrow should look for the payment straight away.
+      return this.executeUnlocked(current, undefined, false, true);
     });
   }
   async sendInstructions(

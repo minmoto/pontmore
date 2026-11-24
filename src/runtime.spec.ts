@@ -25,6 +25,7 @@ import {
   type Event,
   type OpenedPeerMessage,
   type PeerMessage,
+  type NativeExecutionRequest,
   type NativeQuoteRequest,
   type NativeSwapRecord,
   type RuntimePorts,
@@ -95,7 +96,9 @@ function memory(): StoragePort {
 function fixture() {
   const publicEvents: Event[] = [descriptor, offer],
     mailbox: { sender: string; message: PeerMessage }[] = [],
-    quoteRequests: NativeQuoteRequest[] = [];
+    quoteRequests: NativeQuoteRequest[] = [],
+    executions: NativeExecutionRequest[] = [];
+  let descriptorReads = 0;
   const stores = [memory(), memory()];
   let publicationFailure = false,
     funded = false,
@@ -108,8 +111,9 @@ function fixture() {
     storage: stores[identity],
     clock: () => now,
     relays: {
-      query: async (filter) =>
-        publicEvents.filter(
+      query: async (filter) => {
+        if (filter.kinds?.includes(descriptor.kind)) descriptorReads++;
+        return publicEvents.filter(
           (e) =>
             (!filter.kinds || filter.kinds.includes(e.kind)) &&
             (!filter.authors || filter.authors.includes(e.pubkey)) &&
@@ -119,7 +123,8 @@ function fixture() {
               )) &&
             (!filter["#d"] ||
               e.tags.some((t) => t[0] === "d" && filter["#d"]!.includes(t[1]))),
-        ),
+        );
+      },
       publish: async (event) => {
         if (publicationFailure) throw new Error("relay offline");
         if (!publicEvents.some((e) => e.id === event.id))
@@ -183,6 +188,7 @@ function fixture() {
         };
       },
       execute: async (input) => {
+        executions.push(input);
         const state = reconstruct(parseRoot(input.root), input.actions);
         let action: SwapAction | undefined;
         if (state.status === SwapStatus.ACCEPTED && funded)
@@ -224,6 +230,8 @@ function fixture() {
     },
     payments: () => payments,
     quoteRequests,
+    executions,
+    descriptorReads: () => descriptorReads,
     setNow: (t: number) => {
       now = t;
     },
@@ -389,6 +397,46 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     await desk.execute(settling);
     const done = await desk.confirmFiatReceived(secured, "QWE123ABC");
     expect(validateRecord(done).status).toBe(SwapStatus.SETTLED);
+  });
+
+  it("pays a just-given funding invoice and tells the escrow once it has paid", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    const accepted = await desk.act(
+      (await desk.records())[0],
+      SwapAction.ACCEPT,
+    );
+    // The desk gives its destination first; the escrow answers with its invoice.
+    const bound = await desk.bindWalletDestination(accepted, true);
+    const before = f.executions.length;
+    const secured = await desk.fund(bound);
+    expect(validateRecord(secured).status).toBe(SwapStatus.SECURED);
+    // No second request for the invoice: one call, after paying, flagged paid.
+    expect(f.executions.length - before).toBe(1);
+    expect(f.executions.at(-1)?.paid).toBe(true);
+    expect(f.executions.slice(0, before).every((e) => !e.paid)).toBe(true);
+  });
+
+  it("reads the escrow descriptor once for several accepts", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    for (let i = 0; i < 2; i++)
+      await user.propose(offer, {
+        fiatAmount: "1000",
+        channel: "mpesa-ke-kes@1",
+        paymentDetails: {},
+      });
+    const reads = f.descriptorReads();
+    for (const record of await desk.records())
+      await desk.act(record, SwapAction.ACCEPT);
+    expect(f.descriptorReads() - reads).toBe(1);
   });
 
   it("lets the payer say it paid without giving a code", async () => {

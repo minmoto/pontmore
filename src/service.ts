@@ -55,6 +55,12 @@ export interface NativeExecutionRequest {
   quoteBytes: string;
   destination?: ServiceDestination;
   refund?: boolean;
+  /**
+   * Set by the funder right after paying the escrow's funding invoice, so
+   * the escrow looks for the payment now. Other calls check only what the
+   * escrow's wallet has already seen, which is much faster.
+   */
+  paid?: boolean;
 }
 export interface NativeExecutionResult {
   events: Event[];
