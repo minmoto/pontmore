@@ -19,6 +19,7 @@ import {
   verifyEvent,
   verifyHttpAuth,
   matchOffers,
+  offerFits,
   type Event,
 } from "./index";
 
@@ -296,6 +297,14 @@ describe("experimental Pontmore native coordination", () => {
     };
     expect(matchOffers([live], input, timestamp)).toHaveLength(1);
     expect(matchOffers([live], input, timestamp + 180)).toHaveLength(0);
+    // Outside the agent's limits it doesn't match, but it's still listed.
+    expect(
+      matchOffers([live], { ...input, amount: "50" }, timestamp),
+    ).toHaveLength(0);
+    const { amount: _, ...anyAmount } = input;
+    expect(matchOffers([live], anyAmount, timestamp)).toHaveLength(1);
+    expect(offerFits(offer, "100")).toBe(true);
+    expect(offerFits(offer, "10000.01")).toBe(false);
     expect(() =>
       parseOffer({ ...live, content: "changed" }, timestamp),
     ).toThrow();

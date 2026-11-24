@@ -226,12 +226,20 @@ export function fiatForSats(
     (BigInt(sats) * p * 100n + (roundUp ? denominator - 1n : 0n)) / denominator;
   return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
 }
+/** Whether an amount is within an offer's limits. */
+export function offerFits(offer: OfferTerms, amount: string): boolean {
+  return (
+    compareDecimal(amount, offer.minFiat) >= 0 &&
+    compareDecimal(amount, offer.maxFiat) <= 0
+  );
+}
 export function matchOffers(
   events: Event[],
   input: {
     currency: string;
     direction: Direction;
-    amount: string;
+    /** Leave out to list every agent's offer for this market, any size. */
+    amount?: string;
     channel?: string;
     network: string;
     layer: string;
@@ -264,8 +272,7 @@ export function matchOffers(
         o.network === input.network &&
         o.layer === input.layer &&
         (!input.channel || o.channels.includes(input.channel)) &&
-        compareDecimal(input.amount, o.minFiat) >= 0 &&
-        compareDecimal(input.amount, o.maxFiat) <= 0,
+        (input.amount === undefined || offerFits(o, input.amount)),
     )
     .sort(
       (a, b) =>
