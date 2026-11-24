@@ -368,6 +368,29 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     expect(validateRecord(late).rejected).toHaveLength(0);
     expect(f.payments()).toBe(1);
   });
+  it("confirms only once when an older copy of the swap asks again", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1)),
+      desk = new RelaySwapEngine(f.ports(0));
+    await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    let secured = await desk.act((await desk.records())[0], SwapAction.ACCEPT);
+    secured = await desk.fund(secured);
+    const settling = await desk.confirmFiatReceived(secured, "QWE123ABC");
+    // The stale copy still reads "secured"; replaying it must not throw.
+    const again = await desk.confirmFiatReceived(secured, "QWE123ABC");
+    expect(validateRecord(again).status).toBe(SwapStatus.SETTLEMENT_AUTHORIZED);
+    expect(validateRecord(again).chain).toHaveLength(
+      validateRecord(settling).chain.length,
+    );
+    await desk.execute(settling);
+    const done = await desk.confirmFiatReceived(secured, "QWE123ABC");
+    expect(validateRecord(done).status).toBe(SwapStatus.SETTLED);
+  });
+
   it("lets the payer say it paid without giving a code", async () => {
     const f = fixture(),
       user = new RelaySwapEngine(f.ports(1)),

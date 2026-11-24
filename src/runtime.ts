@@ -585,6 +585,16 @@ export class RelaySwapEngine {
   ): Promise<NativeSwapRecord> {
     let current = await this.refresh(record);
     const state = validateRecord(current);
+    // Already confirmed and authorized, or finished: a repeat (an automatic
+    // step replayed from an older copy of the swap) has nothing left to sign.
+    if (
+      ![
+        SwapStatus.SECURED,
+        SwapStatus.FIAT_SENT,
+        SwapStatus.FIAT_CONFIRMED,
+      ].includes(state.status)
+    )
+      return current;
     if (state.status === SwapStatus.SECURED) {
       const commitment = await this.sendReceipt(
         current,
