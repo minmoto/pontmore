@@ -128,4 +128,11 @@ describe("desk fiat limits", () => {
       limited("100").some((o) => o.direction === Direction.FIAT_TO_BTC),
     ).toBe(false);
   });
+
+  it("still offers cash out with an empty float", () => {
+    // New agents start with nothing to sell; customers can still cash out.
+    expect(limited("0").map((o) => o.direction)).toEqual([
+      Direction.BTC_TO_FIAT,
+    ]);
+  });
 });

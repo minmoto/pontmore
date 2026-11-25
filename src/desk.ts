@@ -122,14 +122,15 @@ export function deskOffers(
         compareDecimal(limits.max, limits.min) < 0
       )
         throw new Error("Invalid desk limits");
-      // The float caps how much bitcoin the agent can sell.
-      const float = fiatForSats(price, spendableSats, false);
       minFiat = limits.min;
-      maxFiat =
-        direction === Direction.FIAT_TO_BTC &&
-        compareDecimal(float, limits.max) < 0
-          ? float
-          : limits.max;
+      maxFiat = limits.max;
+      if (direction === Direction.FIAT_TO_BTC) {
+        // The float caps how much bitcoin the agent can sell. An empty float
+        // sells nothing, but customers can still cash out.
+        const float = fiatForSats(price, spendableSats, false);
+        if (!positiveDecimal(float)) return [];
+        if (compareDecimal(float, limits.max) < 0) maxFiat = float;
+      }
       if (compareDecimal(maxFiat, minFiat) < 0) return [];
     } else {
       const available = BigInt(spendableSats),
