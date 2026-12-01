@@ -4,28 +4,15 @@ import {
   deskMarkets,
   deskOffers,
   deskPaymentDetails,
+  deskMarginBps,
+  deskQuoteCurrency,
   Direction,
-  signEvent,
   type DeskConfiguration,
 } from "./index";
 
-const fxKey = new Uint8Array(32).fill(7);
 const now = 1_800_000_000;
-const quote = signEvent(
-  {
-    kind: 7313,
-    created_at: now,
-    tags: [],
-    content: JSON.stringify({
-      version: "minmo/fx@1",
-      base: "BTC",
-      currency: "KES",
-      rate: "8450000",
-      expires_at: now + 60,
-    }),
-  },
-  fxKey,
-);
+/** The market BTC price in KES. */
+const quote = "8450000";
 const config = (directions?: Direction[]): DeskConfiguration => ({
   name: "Wanjiku",
   currency: "KES",
@@ -35,7 +22,6 @@ const config = (directions?: Direction[]): DeskConfiguration => ({
   maxSats: "100000",
   escrowAddress: "30361:escrow:minmo-custodial-v1",
   resolver: "resolver",
-  fxPubkey: quote.pubkey,
   paymentDetails: {},
   directions,
 });
@@ -134,5 +120,85 @@ describe("desk fiat limits", () => {
     expect(limited("0").map((o) => o.direction)).toEqual([
       Direction.BTC_TO_FIAT,
     ]);
+  });
+});
+
+describe("an agent's own rate per US dollar", () => {
+  /** The market BTC price in US dollars. */
+  const usdQuote = "100000";
+  const kwacha: DeskConfiguration = {
+    ...config(),
+    currency: "MWK",
+    channels: ["airtel_money_mw_mwk@1"],
+    fiatLimits: { MWK: { min: "1000", max: "100000" } },
+    usdRates: { MWK: "4000" },
+  };
+
+  it("prices from BTC/USD times the agent's rate, with no fee", () => {
+    expect(deskQuoteCurrency(kwacha)).toBe("USD");
+    expect(deskMarginBps(kwacha)).toBe(0);
+    const prices = Object.fromEntries(
+      deskOffers(kwacha, usdQuote, "50000", now).map((o) => [
+        o.direction,
+        o.price,
+      ]),
+    );
+    // 1 BTC = 100,000 USD = 400,000,000 MWK, the same both ways.
+    expect(prices[Direction.FIAT_TO_BTC]).toBe("400000000.00000000");
+    expect(prices[Direction.BTC_TO_FIAT]).toBe("400000000.00000000");
+  });
+
+  it("adds the rate's own fee, not the desk's", () => {
+    const withFee = { ...kwacha, usdFees: { MWK: 50 } };
+    expect(deskMarginBps(withFee)).toBe(50);
+    const prices = Object.fromEntries(
+      deskOffers(withFee, usdQuote, "50000", now).map((o) => [
+        o.direction,
+        o.price,
+      ]),
+    );
+    // 400,000,000 MWK per BTC, then 0.5% each way.
+    expect(prices[Direction.FIAT_TO_BTC]).toBe("402010050.25125629");
+    expect(prices[Direction.BTC_TO_FIAT]).toBe("398000000.00000000");
+  });
+
+  it("refuses a fee that isn't whole basis points under 100%", () => {
+    for (const bad of [-1, 1.5, 10000])
+      expect(() =>
+        deskOffers({ ...kwacha, usdFees: { MWK: bad } }, usdQuote, "1", now),
+      ).toThrow("Invalid desk settings");
+  });
+
+  it("keeps the fee for currencies at today's rate", () => {
+    expect(deskMarginBps({ ...kwacha, usdRates: {} })).toBe(200);
+    expect(deskMarginBps(config())).toBe(200);
+  });
+
+  it("is ignored for other currencies and for a desk priced in USD", () => {
+    expect(deskQuoteCurrency({ ...config(), usdRates: { MWK: "4000" } })).toBe(
+      "KES",
+    );
+    expect(
+      deskQuoteCurrency({
+        ...config(),
+        currency: "USD",
+        usdRates: { USD: "2" },
+      }),
+    ).toBe("USD");
+    expect(deskQuoteCurrency({ ...kwacha, usdRates: { MWK: "" } })).toBe("MWK");
+  });
+
+  it("refuses a rate that isn't a positive number", () => {
+    expect(() => deskOffers(kwacha, "0", "50000", now)).toThrow(
+      "Invalid desk settings",
+    );
+    expect(() =>
+      deskOffers(
+        { ...kwacha, usdRates: { MWK: "-4" } },
+        usdQuote,
+        "50000",
+        now,
+      ),
+    ).toThrow("Invalid desk settings");
   });
 });

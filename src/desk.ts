@@ -1,13 +1,11 @@
 import { Direction } from "./swap";
 import {
   OfferStatus,
-  assertEvent,
   compareDecimal,
   fiatForSats,
   positiveDecimal,
   type OfferTerms,
 } from "./discovery";
-import type { Event } from "./nostr";
 
 export interface DeskConfiguration {
   name: string;
@@ -18,7 +16,8 @@ export interface DeskConfiguration {
   maxSats: string;
   escrowAddress: string;
   resolver: string;
-  fxPubkey: string;
+  /** The rate service older desks priced from. No longer used. */
+  fxPubkey?: string;
   /** Details for the first channel, from desks saved before `channelDetails`. */
   paymentDetails: Record<string, string>;
   /** How customers pay the agent on each channel, keyed by versioned channel. */
@@ -37,12 +36,43 @@ export interface DeskConfiguration {
    * them. Automation is on everywhere else. Private: never in offers.
    */
   manualChannels?: string[];
+  /**
+   * The agent's own rate per currency: how much of it one US dollar buys,
+   * like "4000" for MWK. A currency with one is priced from the BTC/USD
+   * rate times this, not the market rate for that currency, with that
+   * currency's own fee from `usdFees` instead of the desk's. Private:
+   * customers see only the price.
+   */
+  usdRates?: Record<string, string>;
+  /** The fee for each currency at the agent's own rate, in basis points. None by default. */
+  usdFees?: Record<string, number>;
 }
 /** Another currency a desk serves and the channels customers use there. */
 export interface DeskMarket {
   currency: string;
   channels: string[];
 }
+/** The currency agents set their own rates against. */
+export const DESK_RATE_BASE = "USD";
+/** The agent's own rate for the desk's currency, if they set one. */
+export const deskUsdRate = (config: DeskConfiguration): string | undefined =>
+  config.currency === DESK_RATE_BASE
+    ? undefined
+    : config.usdRates?.[config.currency] || undefined;
+/**
+ * The fee a desk's currency is priced with: where the agent set their own
+ * rate, that rate's own fee (none unless set); the desk's fee elsewhere.
+ */
+export const deskMarginBps = (config: DeskConfiguration): number =>
+  deskUsdRate(config)
+    ? (config.usdFees?.[config.currency] ?? 0)
+    : config.marginBps;
+/**
+ * The currency of the BTC rate a desk's offers are priced from: US dollars
+ * where the agent set their own rate, else the desk's currency.
+ */
+export const deskQuoteCurrency = (config: DeskConfiguration): string =>
+  deskUsdRate(config) ? DESK_RATE_BASE : config.currency;
 /** One configuration per currency the desk serves, the main one first. */
 export function deskMarkets(config: DeskConfiguration): DeskConfiguration[] {
   return [
@@ -72,38 +102,44 @@ export function deskPaymentDetails(
  * withdraws it when the agent closes, so this only bounds a vanished phone.
  */
 export const DESK_OFFER_LIFETIME_SECS = 10 * 60;
-/** Commercial policy belongs to the agent. The FX operator supplies only a signed base rate. */
+/**
+ * The desk's offers. Pricing is the agent's: `btcRate` is the market BTC
+ * price in `deskQuoteCurrency(config)`, as a decimal, from the agent's own
+ * rate source. The agent's dollar rate, or else their fee, is applied here.
+ */
 export function deskOffers(
   config: DeskConfiguration,
-  fxQuote: Event,
+  btcRate: string,
   spendableSats: string,
   now: number,
 ): OfferTerms[] {
-  assertEvent(fxQuote);
-  const rate = JSON.parse(fxQuote.content);
+  const usdRate = deskUsdRate(config);
   if (
-    fxQuote.kind !== 7313 ||
-    fxQuote.pubkey !== config.fxPubkey ||
-    rate.version !== "minmo/fx@1" ||
-    rate.base !== "BTC" ||
-    rate.currency !== config.currency ||
-    !positiveDecimal(rate.rate) ||
-    !Number.isSafeInteger(rate.expires_at) ||
-    rate.expires_at <= now ||
-    fxQuote.created_at > now + 30 ||
+    !positiveDecimal(btcRate) ||
+    (usdRate !== undefined && !positiveDecimal(usdRate)) ||
     !Number.isInteger(config.marginBps) ||
     config.marginBps < 0 ||
     config.marginBps >= 10000 ||
+    !Number.isInteger(deskMarginBps(config)) ||
+    deskMarginBps(config) < 0 ||
+    deskMarginBps(config) >= 10000 ||
     !/^[1-9]\d*$/.test(config.minSats) ||
     !/^[1-9]\d*$/.test(config.maxSats) ||
     BigInt(config.maxSats) < BigInt(config.minSats)
   )
-    throw new Error("Invalid desk settings or expired FX quote");
-  const [whole, fraction = ""] = rate.rate.split(".");
-  const numerator = BigInt(whole + fraction),
-    denominator = 10n ** BigInt(fraction.length),
+    throw new Error("Invalid desk settings or rate");
+  // The BTC price in the desk's currency, as a fraction: the market rate,
+  // or the BTC/USD rate times the agent's own rate per dollar.
+  const fraction = (value: string) => {
+    const [whole, decimals = ""] = value.split(".");
+    return [BigInt(whole + decimals), 10n ** BigInt(decimals.length)];
+  };
+  const [btc, btcScale] = fraction(btcRate),
+    [own, ownScale] = usdRate ? fraction(usdRate) : [1n, 1n];
+  const numerator = btc * own,
+    denominator = btcScale * ownScale,
     scale = 100_000_000n;
-  const margin = BigInt(10000 - config.marginBps);
+  const margin = BigInt(10000 - deskMarginBps(config));
   const served = config.directions ?? Object.values(Direction);
   return Object.values(Direction).flatMap((direction) => {
     if (!served.includes(direction)) return [];
