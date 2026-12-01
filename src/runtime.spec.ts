@@ -3,6 +3,7 @@ import {
   CoordinationClient,
   Direction,
   EventKind,
+  INBOX_LOOKBACK_SECS,
   NativeRequestMethod,
   OfferStatus,
   PaymentOutcome,
@@ -28,6 +29,7 @@ import {
   type NativeExecutionRequest,
   type NativeQuoteRequest,
   type NativeSwapRecord,
+  type RelayFilter,
   type RuntimePorts,
   type StoragePort,
 } from "./index";
@@ -566,6 +568,95 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     expect(bound.refundInvoice).toBeUndefined();
     await user.act(proposed, SwapAction.CANCEL);
     expect((await user.records())[0].payoutInvoice).toBe(bound.payoutInvoice);
+  });
+  it("watches its inbox and open swaps live, and stops when nobody listens", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1));
+    const proposed = await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    const subs: { filter: RelayFilter; onEvent: (e: Event) => void }[] = [];
+    const ports = f.ports(0);
+    let inboxWatches = 0;
+    const desk = new RelaySwapEngine({
+      ...ports,
+      relays: {
+        ...ports.relays,
+        subscribe: (filter, onEvent) => {
+          const sub = { filter, onEvent };
+          subs.push(sub);
+          return () => void subs.splice(subs.indexOf(sub), 1);
+        },
+      },
+      privateTransport: {
+        ...ports.privateTransport,
+        watch: () => {
+          inboxWatches++;
+          return () => void inboxWatches--;
+        },
+      },
+    });
+    expect(
+      new RelaySwapEngine(f.ports(0)).watch(() => undefined),
+    ).toBeUndefined();
+    let changes = 0;
+    const stop = desk.watch(() => changes++)!;
+    expect(inboxWatches).toBe(1);
+    await desk.records();
+    expect(subs).toHaveLength(1);
+    expect(subs[0].filter["#e"]).toEqual([proposed.root.id]);
+    subs[0].onEvent(f.publicEvents[0]);
+    expect(changes).toBe(1);
+    // A swap that ends is no longer watched.
+    await desk.act(proposed, SwapAction.DECLINE);
+    expect(subs).toHaveLength(0);
+    stop();
+    expect(inboxWatches).toBe(0);
+  });
+  it("reads only private messages since its last saved read", async () => {
+    const f = fixture(),
+      user = new RelaySwapEngine(f.ports(1));
+    const proposed = await user.propose(offer, {
+      fiatAmount: "1000",
+      channel: "mpesa-ke-kes@1",
+      paymentDetails: {},
+    });
+    const ports = f.ports(0),
+      reads: (number | undefined)[] = [];
+    let failSteps = false;
+    const desk = new RelaySwapEngine({
+      ...ports,
+      relays: {
+        ...ports.relays,
+        query: async (filter) => {
+          if (failSteps) throw new Error("relay offline");
+          return ports.relays.query(filter);
+        },
+      },
+      privateTransport: {
+        ...ports.privateTransport,
+        inbox: async (since) => {
+          reads.push(since);
+          return ports.privateTransport.inbox(since);
+        },
+      },
+    });
+    expect((await desk.records())[0].root.id).toBe(proposed.root.id);
+    expect(reads).toEqual([undefined]);
+    // A read that fails before saving is read again from the same point.
+    f.setNow(time + 50);
+    failSteps = true;
+    await expect(desk.records()).rejects.toThrow("relay offline");
+    failSteps = false;
+    await desk.records();
+    expect(reads.slice(1)).toEqual([
+      time + 1 - INBOX_LOOKBACK_SECS,
+      time + 1 - INBOX_LOOKBACK_SECS,
+    ]);
+    await desk.records();
+    expect(reads[3]).toBe(time + 50 - INBOX_LOOKBACK_SECS);
   });
   it("reads saved records without the relays", async () => {
     const f = fixture(),

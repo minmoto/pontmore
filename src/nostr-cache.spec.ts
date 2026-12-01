@@ -8,6 +8,7 @@ import {
   signEvent,
   verifyEvent,
   type Event,
+  type RelayFilter,
   type RelayPort,
 } from "./index";
 
@@ -37,9 +38,13 @@ describe("giftWrapTransport inbox", () => {
   const setup = () => {
     const sender = key(),
       recipient = key();
-    const published: Event[] = [];
+    const published: Event[] = [],
+      filters: RelayFilter[] = [];
     const relays: RelayPort = {
-      query: async () => [...published],
+      query: async (filter) => {
+        filters.push(filter);
+        return [...published];
+      },
       publish: async (event) => {
         published.push(event);
       },
@@ -67,12 +72,20 @@ describe("giftWrapTransport inbox", () => {
     });
     return {
       published,
+      filters,
       inbox,
       unlocks: () => unlocks,
       send: (bytes: string) => outbox.send(message(bytes)),
       sender: pub(sender),
     };
   };
+
+  it("asks the relays only for wraps since the given time", async () => {
+    const t = setup();
+    await t.inbox.inbox();
+    await t.inbox.inbox(1_800_000_000);
+    expect(t.filters.map((f) => f.since)).toEqual([undefined, 1_800_000_000]);
+  });
 
   it("opens each wrap once and needs no key when nothing is new", async () => {
     const t = setup();

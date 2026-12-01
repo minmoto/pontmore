@@ -8,7 +8,13 @@ import type {
   PrivateTransportPort,
   RelayPort,
   RelayFilter,
+  Unsubscribe,
 } from "./runtime";
+
+/** The longest a read waits on the relays. */
+export const QUERY_MAX_WAIT_MS = 5000;
+/** After the first relay answers a read, how long the others get to add theirs. */
+export const QUERY_GRACE_MS = 300;
 
 export type WithSecret = <T>(
   work: (secret: Uint8Array) => Promise<T>,
@@ -36,10 +42,74 @@ export class NostrRelayAdapter implements RelayPort {
   private async connection() {
     return (this.pool ??= makePool());
   }
+  /**
+   * Reads from every relay at once and answers once the first relay has sent
+   * all it holds, giving the others a short grace to add theirs, so one slow
+   * relay doesn't hold up every read. What a slower relay alone holds comes
+   * in on the next read.
+   */
   async query(filter: RelayFilter): Promise<Event[]> {
-    return (await this.connection()).querySync(this.urls, filter, {
-      maxWait: 5000,
+    const pool = await this.connection();
+    return new Promise((resolve) => {
+      const events = new Map<string, Event>(),
+        closers: { close(): void }[] = [];
+      let done = false,
+        finished = 0,
+        grace: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(grace);
+        clearTimeout(limit);
+        closers.forEach((sub) => sub.close());
+        resolve([...events.values()]);
+      };
+      const limit = setTimeout(finish, QUERY_MAX_WAIT_MS);
+      // A relay that answers starts the grace; one that fails doesn't, so a
+      // dead relay can't cut the others short.
+      const settle = (answered: boolean) => {
+        finished += 1;
+        if (finished === this.urls.length) finish();
+        else if (answered) grace ??= setTimeout(finish, QUERY_GRACE_MS);
+      };
+      for (const url of this.urls) {
+        let settled = false;
+        const once = (answered: boolean) => {
+          if (settled || done) return;
+          settled = true;
+          settle(answered);
+        };
+        pool
+          .ensureRelay(url, { connectionTimeout: QUERY_MAX_WAIT_MS })
+          .then((relay) => {
+            if (done) return;
+            closers.push(
+              relay.subscribe([filter], {
+                onevent: (event) => {
+                  if (!done) events.set(event.id, event);
+                },
+                oneose: () => once(true),
+                onclose: () => once(false),
+                eoseTimeout: QUERY_MAX_WAIT_MS,
+              }),
+            );
+          })
+          .catch(() => once(false));
+      }
     });
+  }
+  subscribe(filter: RelayFilter, onEvent: (event: Event) => void): Unsubscribe {
+    let stopped = false,
+      closer: { close(): void } | undefined;
+    void this.connection().then((pool) => {
+      if (stopped) return;
+      // The pool resubscribes after a dropped connection.
+      closer = pool.subscribe(this.urls, filter, { onevent: onEvent });
+    });
+    return () => {
+      stopped = true;
+      closer?.close();
+    };
   }
   async publish(event: Event): Promise<void> {
     assertEvent(event);
@@ -107,11 +177,20 @@ export function giftWrapTransport(
         await Promise.all(wraps.map((wrap) => relays.publish(wrap)));
       });
     },
-    async inbox(): Promise<OpenedPeerMessage[]> {
+    watch(onMessage: () => void): Unsubscribe | undefined {
+      // Wraps carry a randomized past timestamp (NIP-59), so `since` can't
+      // pick out new ones: ask for none stored, then every new one live.
+      return relays.subscribe?.(
+        { kinds: [1059], "#p": [pubkey], limit: 0 },
+        () => onMessage(),
+      );
+    },
+    async inbox(since?: number): Promise<OpenedPeerMessage[]> {
       const { unwrapEvent } = await import("nostr-tools/nip59");
       const wraps = await relays.query({
         kinds: [1059],
         "#p": [pubkey],
+        ...(since === undefined ? {} : { since }),
         limit: 1000,
       });
       // Opening a wrap decrypts and verifies it, and the inbox is re-read on

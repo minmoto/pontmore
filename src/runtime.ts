@@ -15,7 +15,13 @@ import {
   tagValue,
   type SignedOffer,
 } from "./discovery";
-import { parseRoot, ProtocolError, reconstruct, SwapStatus } from "./swap";
+import {
+  isTerminal,
+  parseRoot,
+  ProtocolError,
+  reconstruct,
+  SwapStatus,
+} from "./swap";
 import { type Event } from "./nostr";
 import type {
   NativeExecutionRequest,
@@ -34,6 +40,15 @@ export const SENDER_SENT_REFERENCE = "sent-by-fiat-sender";
 export const DESCRIPTOR_CACHE_SECS = 5 * 60;
 /** How long an escrow funding invoice counts as just given, so it's paid as is. */
 export const FRESH_INVOICE_SECS = 60;
+/** Swaps this recent are watched live for new steps; older ones are read on reload. */
+export const WATCH_SWAPS_SECS = 24 * 60 * 60;
+/**
+ * How far back private messages are read past the last read: NIP-59 dates a
+ * wrap up to two days early, and an hour more covers a relay slow to carry it.
+ */
+export const INBOX_LOOKBACK_SECS = 2 * 24 * 60 * 60 + 60 * 60;
+/** At most this many swaps are watched live, newest first. */
+const WATCH_SWAPS_LIMIT = 100;
 
 export interface RelayFilter {
   ids?: string[];
@@ -43,9 +58,16 @@ export interface RelayFilter {
   since?: number;
   limit?: number;
 }
+/** Stops a live subscription. */
+export type Unsubscribe = () => void;
 export interface RelayPort {
   query(filter: RelayFilter): Promise<Event[]>;
   publish(event: Event): Promise<void>;
+  /**
+   * Hands over matching events as relays receive them, until stopped.
+   * Optional: without it, hosts read swaps again on a timer.
+   */
+  subscribe?(filter: RelayFilter, onEvent: (event: Event) => void): Unsubscribe;
 }
 /** Secure local persistence belongs to the host app. Keys must be scoped to the signing identity. */
 export interface StoragePort {
@@ -77,7 +99,13 @@ export interface OpenedPeerMessage {
 export interface PrivateTransportPort {
   /** NIP-59 or equivalent authenticated encryption; include a self-copy for recovery. */
   send(message: PeerMessage): Promise<void>;
-  inbox(): Promise<OpenedPeerMessage[]>;
+  /**
+   * Messages in this key's inbox. With `since`, only those dated from then
+   * on: a host that kept earlier ones needn't read them again.
+   */
+  inbox(since?: number): Promise<OpenedPeerMessage[]>;
+  /** Calls `onMessage` when a new message may be waiting in the inbox. */
+  watch?(onMessage: () => void): Unsubscribe | undefined;
 }
 export enum PaymentOutcome {
   SUCCESS = "success",
@@ -130,6 +158,9 @@ export class RelaySwapEngine {
   >();
   /** When the escrow last handed this engine each swap's funding invoice. */
   private readonly invoicesFetched = new Map<string, number>();
+  private readonly listeners = new Set<() => void>();
+  private inboxWatch?: Unsubscribe;
+  private stepsWatch?: { roots: string; stop: Unsubscribe };
   constructor(private readonly ports: RuntimePorts) {
     this.clock = ports.clock ?? (() => Math.floor(Date.now() / 1000));
     const outbox: CoordinationOutbox = {
@@ -180,6 +211,67 @@ export class RelaySwapEngine {
     const result = this.queue.then(work);
     this.queue = result.catch(() => undefined);
     return result;
+  }
+  /**
+   * Calls `onChange` as soon as the relays carry something new for this key:
+   * a private message (a new request, a record or instructions) or a step on
+   * one of its open swaps. The host then reads `records()` again. Returns
+   * undefined when the relay port can't subscribe, so the host keeps polling.
+   */
+  watch(onChange: () => void): Unsubscribe | undefined {
+    if (!this.ports.relays.subscribe) return undefined;
+    this.listeners.add(onChange);
+    if (this.listeners.size === 1) {
+      this.inboxWatch = this.ports.privateTransport.watch?.(() =>
+        this.changed(),
+      );
+      void this.ports.storage
+        .read<NativeSwapRecord[]>("records")
+        .then((records) => this.watchSteps(records ?? []))
+        .catch(() => undefined);
+    }
+    return () => {
+      if (!this.listeners.delete(onChange) || this.listeners.size) return;
+      this.inboxWatch?.();
+      this.inboxWatch = undefined;
+      this.stepsWatch?.stop();
+      this.stepsWatch = undefined;
+    };
+  }
+  private changed(): void {
+    for (const listener of this.listeners) listener();
+  }
+  /** Follows steps on the open swaps among `records`, resubscribing when they change. */
+  private watchSteps(records: NativeSwapRecord[]): void {
+    const subscribe = this.ports.relays.subscribe?.bind(this.ports.relays);
+    if (!subscribe || !this.listeners.size) return;
+    const since = this.clock() - WATCH_SWAPS_SECS;
+    const roots = records
+      .filter((record) => {
+        if (record.closure || record.root.created_at < since) return false;
+        try {
+          return !isTerminal(validateRecord(record));
+        } catch {
+          return false;
+        }
+      })
+      .sort((a, b) => b.root.created_at - a.root.created_at)
+      .slice(0, WATCH_SWAPS_LIMIT)
+      .map((record) => record.root.id)
+      .sort();
+    const key = roots.join(",");
+    if (this.stepsWatch?.roots === key) return;
+    this.stepsWatch?.stop();
+    this.stepsWatch = roots.length
+      ? {
+          roots: key,
+          // Only steps from now on: the reload that follows reads the rest.
+          stop: subscribe(
+            { kinds: [EventKind.ACTION], "#e": roots, since: this.clock() },
+            () => this.changed(),
+          ),
+        }
+      : { roots: key, stop: () => undefined };
   }
   async discover(
     input: Parameters<typeof matchOffers>[1],
@@ -312,10 +404,13 @@ export class RelaySwapEngine {
     // Public state and committed private terms are recoverable without the Minmo index.
     const local =
       (await this.ports.storage.read<NativeSwapRecord[]>("records")) ?? [];
-    for (const {
-      sender,
-      message,
-    } of await this.ports.privateTransport.inbox()) {
+    // Messages read before were saved below; read only what came since.
+    // The first read on a phone (or after restoring the 12 words) reads all.
+    const readAt = this.clock(),
+      lastRead = await this.ports.storage.read<number>("inboxReadAt");
+    for (const { sender, message } of await this.ports.privateTransport.inbox(
+      lastRead === null ? undefined : lastRead - INBOX_LOOKBACK_SECS,
+    )) {
       if (
         message.version !== 1 ||
         message.profile !== SWAP_PROFILE ||
@@ -387,6 +482,9 @@ export class RelaySwapEngine {
       validateRecord(record);
     }
     await this.ports.storage.write("records", local);
+    // Only once everything read is saved, so a failed read is read again.
+    await this.ports.storage.write("inboxReadAt", readAt);
+    this.watchSteps(local);
     return local.sort((a, b) => b.root.created_at - a.root.created_at);
   }
   async act(
@@ -738,5 +836,6 @@ export class RelaySwapEngine {
     if (index < 0) records.push(record);
     else records[index] = record;
     await this.ports.storage.write("records", records);
+    this.watchSteps(records);
   }
 }
