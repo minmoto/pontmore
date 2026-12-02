@@ -56,6 +56,7 @@ export interface RelayFilter {
   authors?: string[];
   [tag: `#${string}`]: string[] | undefined;
   since?: number;
+  until?: number;
   limit?: number;
 }
 /** Stops a live subscription. */
