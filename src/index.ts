@@ -13,3 +13,5 @@ export * from "./desk.js";
 export * from "./reputation.js";
 
 export * from "./identity.js";
+
+export * from "./agent.js";
