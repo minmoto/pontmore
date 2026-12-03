@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "Node10",
+    "outDir": "dist/cjs",
+    "paths": {
+      "nostr-tools/*": ["./node_modules/nostr-tools/lib/types/*.d.ts"]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
-import { signEvent } from "./nostr";
-import { verifiedLegacyReputation, legacyReputationLabel } from "./reputation";
+import { signEvent } from "./nostr.js";
+import { verifiedLegacyReputation, legacyReputationLabel } from "./reputation.js";
 const key = new Uint8Array(32).fill(9),
   now = 1800000000,
   agent = "a".repeat(64);
@@ -52,30 +52,12 @@ describe("operator reputation trust", () => {
     const label = signEvent(template, key),
       value = verifiedLegacyReputation([label], agent, descriptor, now);
     expect(value?.completed).toBe(120);
-    expect(legacyReputationLabel(value!)).toBe(
-      "Verified by Minmo: 120 swaps since 2025-03",
-    );
+    expect(legacyReputationLabel(value!)).toBe("Verified by Minmo: 120 swaps since 2025-03");
     expect(
-      verifiedLegacyReputation(
-        [signEvent(template, new Uint8Array(32).fill(8))],
-        agent,
-        descriptor,
-        now,
-      ),
+      verifiedLegacyReputation([signEvent(template, new Uint8Array(32).fill(8))], agent, descriptor, now),
     ).toBeNull();
-    expect(
-      verifiedLegacyReputation([label], "b".repeat(64), descriptor, now),
-    ).toBeNull();
-    expect(
-      verifiedLegacyReputation(
-        [{ ...label, content: "{}" }],
-        agent,
-        descriptor,
-        now,
-      ),
-    ).toBeNull();
-    expect(
-      verifiedLegacyReputation([label], agent, descriptor, now + 101),
-    ).toBeNull();
+    expect(verifiedLegacyReputation([label], "b".repeat(64), descriptor, now)).toBeNull();
+    expect(verifiedLegacyReputation([{ ...label, content: "{}" }], agent, descriptor, now)).toBeNull();
+    expect(verifiedLegacyReputation([label], agent, descriptor, now + 101)).toBeNull();
   });
 });

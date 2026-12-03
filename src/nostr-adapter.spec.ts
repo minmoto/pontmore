@@ -1,29 +1,20 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  NostrRelayAdapter,
-  QUERY_GRACE_MS,
-  QUERY_MAX_WAIT_MS,
-  signEvent,
-  type Event,
-} from "./index";
+import { NostrRelayAdapter, QUERY_GRACE_MS, QUERY_MAX_WAIT_MS, signEvent, type Event } from "./index.js";
 
 const secret = new Uint8Array(32).fill(7);
-const note = (content: string): Event =>
-  signEvent({ kind: 1, created_at: 1_800_000_000, tags: [], content }, secret);
+const note = (content: string): Event => signEvent({ kind: 1, created_at: 1_800_000_000, tags: [], content }, secret);
 
 /** A relay that sends `events` after `eventsAfter` ms and EOSE after `eoseAfter` ms. */
 function relay(events: Event[], eventsAfter: number, eoseAfter: number) {
   const server = Bun.serve({
     port: 0,
-    fetch: (req, srv) =>
-      srv.upgrade(req) ? undefined : new Response("", { status: 400 }),
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("", { status: 400 })),
     websocket: {
       message(ws, data) {
         const [type, id] = JSON.parse(String(data)) as [string, string];
         if (type !== "REQ") return;
         setTimeout(() => {
-          for (const event of events)
-            ws.send(JSON.stringify(["EVENT", id, event]));
+          for (const event of events) ws.send(JSON.stringify(["EVENT", id, event]));
         }, eventsAfter);
         setTimeout(() => ws.send(JSON.stringify(["EOSE", id])), eoseAfter);
       },
@@ -57,11 +48,7 @@ describe("NostrRelayAdapter.query", () => {
     const started = Date.now();
     const events = await relays.query({ kinds: [1] });
     expect(Date.now() - started).toBeLessThan(1500);
-    expect(events.map((e) => e.content).sort()).toEqual([
-      "fast",
-      "late",
-      "shared",
-    ]);
+    expect(events.map((e) => e.content).sort()).toEqual(["fast", "late", "shared"]);
   });
 
   it("leaves out what a slow relay sends after the grace", async () => {
@@ -74,10 +61,7 @@ describe("NostrRelayAdapter.query", () => {
   });
 
   it("keeps waiting for a live relay when another can't be reached", async () => {
-    const relays = adapter([
-      "ws://localhost:1",
-      relay([note("slow but there")], 800, 900),
-    ]);
+    const relays = adapter(["ws://localhost:1", relay([note("slow but there")], 800, 900)]);
     const events = await relays.query({ kinds: [1] });
     expect(events.map((e) => e.content)).toEqual(["slow but there"]);
   });

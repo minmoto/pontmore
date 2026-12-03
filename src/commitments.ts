@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
-import type { CommitmentObject } from "./swap";
+import type { CommitmentObject } from "./swap.js";
 
 /** Hash exact UTF-8 bytes. Never parse and reserialize committed JSON. */
 export function commit(bytes: string): CommitmentObject {
@@ -20,5 +20,4 @@ export function sameCommitment(a: unknown, b: unknown): boolean {
     x.digest === y.digest
   );
 }
-export const verifyCommitment = (bytes: string, expected: unknown) =>
-  sameCommitment(commit(bytes), expected);
+export const verifyCommitment = (bytes: string, expected: unknown) => sameCommitment(commit(bytes), expected);

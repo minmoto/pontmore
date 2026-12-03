@@ -1,38 +1,99 @@
 {
-  "name": "@minmo/pontmore",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Portable experimental Pontmore swap engine. No Minmo API, UI, runtime, or wallet dependency.",
+  "name": "@minmoto/pontmore",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for Pontmore clients and always-on agents: offers, swaps, escrow execution and private messages over Nostr.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/minmoto/pontmore.git"
+  },
+  "homepage": "https://github.com/minmoto/pontmore#readme",
+  "bugs": {
+    "url": "https://github.com/minmoto/pontmore/issues"
+  },
+  "keywords": [
+    "pontmore",
+    "nostr",
+    "bitcoin",
+    "lightning",
+    "swap",
+    "escrow",
+    "agent",
+    "minmoto"
+  ],
   "sideEffects": false,
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
     "dist",
-    "LICENSE",
-    "README.md"
+    "examples",
+    "DEVIATIONS.md",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE"
   ],
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./node": {
+      "import": {
+        "types": "./dist/esm/node.d.ts",
+        "default": "./dist/esm/node.js"
+      },
+      "require": {
+        "types": "./dist/cjs/node.d.ts",
+        "default": "./dist/cjs/node.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
   "scripts": {
-    "build": "tsc --project tsconfig.json",
-    "dev": "tsc --project tsconfig.json --watch",
-    "typecheck": "tsc --noEmit",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && npm run build:esm && npm run build:cjs && node scripts/finalize-build.mjs",
+    "build:esm": "tsc -p tsconfig.json",
+    "build:cjs": "tsc -p tsconfig.cjs.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepare": "node scripts/install-hooks.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "bun test src",
-    "lint": "eslint src"
+    "examples:check": "node --check examples/server-agent.mjs",
+    "verify:pack": "node scripts/verify-pack.mjs",
+    "check": "npm run format:check && npm run typecheck && npm test && npm run build && npm run examples:check && npm run verify:pack",
+    "prepack": "npm run check"
   },
   "dependencies": {
-    "@noble/curves": "^1.6.0",
+    "@noble/curves": "^1.9.7",
     "@noble/hashes": "^1.8.0"
-  },
-  "devDependencies": {
-    "@minmo/eslint": "*",
-    "typescript": "^5.9.3"
   },
   "peerDependencies": {
     "nostr-tools": "^2.25.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "@types/node": "^24.0.0",
+    "lint-staged": "^15.5.2",
+    "nostr-tools": "^2.25.1",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3"
+  },
+  "lint-staged": {
+    "*.{cjs,js,json,md,mjs,ts,yaml,yml}": "prettier --write"
   }
 }

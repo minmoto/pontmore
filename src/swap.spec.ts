@@ -21,13 +21,10 @@ import {
   matchOffers,
   offerFits,
   type Event,
-} from "./index";
+} from "./index.js";
 
 const keys = [1, 2, 3, 4].map((n) => new Uint8Array(32).fill(n));
-const pubkeys = keys.map(
-  (key) =>
-    signEvent({ kind: 0, created_at: 1, tags: [], content: "" }, key).pubkey,
-);
+const pubkeys = keys.map((key) => signEvent({ kind: 0, created_at: 1, tags: [], content: "" }, key).pubkey);
 const [agent, customer, escrow, resolver] = pubkeys;
 const timestamp = 1_800_000_000;
 function fixture(direction = Direction.FIAT_TO_BTC) {
@@ -62,10 +59,7 @@ function fixture(direction = Direction.FIAT_TO_BTC) {
     data?: Record<string, unknown>,
     at = timestamp + actions.length + 1,
   ) => {
-    const event = signEvent(
-      actionTemplate(root.id, actions.at(-1)?.id ?? root.id, action, at, data),
-      keys[signer],
-    );
+    const event = signEvent(actionTemplate(root.id, actions.at(-1)?.id ?? root.id, action, at, data), keys[signer]);
     actions.push(event);
     return event;
   };
@@ -93,12 +87,8 @@ describe("experimental Pontmore native coordination", () => {
       f.append(SwapAction.AUTHORIZE_SETTLEMENT, receiver);
       f.append(SwapAction.SETTLE, 2);
       expect(f.state().status).toBe(SwapStatus.SETTLED);
-      expect(reconstruct(parseRoot(f.root), [...f.actions].reverse()).tip).toBe(
-        f.actions.at(-1)!.id,
-      );
-      expect(
-        reconstruct(parseRoot(f.root), [...f.actions, ...f.actions]).status,
-      ).toBe(SwapStatus.SETTLED);
+      expect(reconstruct(parseRoot(f.root), [...f.actions].reverse()).tip).toBe(f.actions.at(-1)!.id);
+      expect(reconstruct(parseRoot(f.root), [...f.actions, ...f.actions]).status).toBe(SwapStatus.SETTLED);
       f.append(SwapAction.REFUND, 2);
       expect(f.state().status).toBe(SwapStatus.SETTLED);
       expect(f.state().rejected).toHaveLength(1);
@@ -107,12 +97,7 @@ describe("experimental Pontmore native coordination", () => {
       const f = fixture(direction);
       f.append(SwapAction.ACCEPT, 0);
       f.append(SwapAction.SECURE, 2);
-      f.append(
-        SwapAction.AUTHORIZE_REFUND,
-        direction === Direction.FIAT_TO_BTC ? 0 : 1,
-        undefined,
-        timestamp + 600,
-      );
+      f.append(SwapAction.AUTHORIZE_REFUND, direction === Direction.FIAT_TO_BTC ? 0 : 1, undefined, timestamp + 600);
       f.append(SwapAction.REFUND, 2, undefined, timestamp + 601);
       expect(f.state().status).toBe(SwapStatus.REFUNDED);
     });
@@ -155,12 +140,7 @@ describe("experimental Pontmore native coordination", () => {
           payment_reference: "MPESA-QWE123",
         });
         // The bitcoin provider is the fiat receiver in both directions.
-        g.append(
-          SwapAction.AUTHORIZE_REFUND,
-          receiver,
-          undefined,
-          timestamp + 700,
-        );
+        g.append(SwapAction.AUTHORIZE_REFUND, receiver, undefined, timestamp + 700);
         expect(g.state().status).toBe(SwapStatus.FIAT_CONFIRMED);
         expect(g.state().rejected).toHaveLength(1);
       });
@@ -222,14 +202,8 @@ describe("experimental Pontmore native coordination", () => {
   });
   it("freezes valid sibling actions without choosing by arrival order", () => {
     const f = fixture();
-    const accept = signEvent(
-      actionTemplate(f.root.id, f.root.id, SwapAction.ACCEPT, timestamp + 1),
-      keys[0],
-    );
-    const cancel = signEvent(
-      actionTemplate(f.root.id, f.root.id, SwapAction.CANCEL, timestamp + 2),
-      keys[1],
-    );
+    const accept = signEvent(actionTemplate(f.root.id, f.root.id, SwapAction.ACCEPT, timestamp + 1), keys[0]);
+    const cancel = signEvent(actionTemplate(f.root.id, f.root.id, SwapAction.CANCEL, timestamp + 2), keys[1]);
     for (const events of [
       [accept, cancel],
       [cancel, accept],
@@ -258,10 +232,7 @@ describe("experimental Pontmore native coordination", () => {
   it("binds HTTP auth to exact URL, method, body and timestamp", () => {
     const url = "https://api.minmo.to/api/v1/pontmore/quotes",
       body = '{"amount":"1000"}';
-    const auth = signEvent(
-      httpAuthTemplate(url, NativeRequestMethod.POST, timestamp, body),
-      keys[1],
-    );
+    const auth = signEvent(httpAuthTemplate(url, NativeRequestMethod.POST, timestamp, body), keys[1]);
     expect(verifyHttpAuth(auth, url, "POST", timestamp, body)).toBe(customer);
     for (const [u, m, t, b] of [
       [url + "?x=1", "POST", timestamp, body],
@@ -298,22 +269,13 @@ describe("experimental Pontmore native coordination", () => {
     expect(matchOffers([live], input, timestamp)).toHaveLength(1);
     expect(matchOffers([live], input, timestamp + 180)).toHaveLength(0);
     // Outside the agent's limits it doesn't match, but it's still listed.
-    expect(
-      matchOffers([live], { ...input, amount: "50" }, timestamp),
-    ).toHaveLength(0);
+    expect(matchOffers([live], { ...input, amount: "50" }, timestamp)).toHaveLength(0);
     const { amount: _, ...anyAmount } = input;
     expect(matchOffers([live], anyAmount, timestamp)).toHaveLength(1);
     expect(offerFits(offer, "100")).toBe(true);
     expect(offerFits(offer, "10000.01")).toBe(false);
-    expect(() =>
-      parseOffer({ ...live, content: "changed" }, timestamp),
-    ).toThrow();
-    const withdrawn = signEvent(
-      offerTemplate({ ...offer, status: OfferStatus.CANCELLED }, timestamp + 1),
-      keys[0],
-    );
-    expect(matchOffers([live, withdrawn], input, timestamp + 1)).toHaveLength(
-      0,
-    );
+    expect(() => parseOffer({ ...live, content: "changed" }, timestamp)).toThrow();
+    const withdrawn = signEvent(offerTemplate({ ...offer, status: OfferStatus.CANCELLED }, timestamp + 1), keys[0]);
+    expect(matchOffers([live, withdrawn], input, timestamp + 1)).toHaveLength(0);
   });
 });

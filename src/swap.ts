@@ -6,15 +6,10 @@
  * `prev` links. Relay order and timestamps never order the chain; a second
  * valid child of the same predecessor freezes the swap as forked.
  */
-import { verifyEvent, type Event } from "./nostr";
+import { verifyEvent, type Event } from "./nostr.js";
 
-import {
-  DISPUTE_CLASSES,
-  KIND,
-  PIP02_VERSION,
-  SWAP_PROFILE,
-} from "./constants";
-import { sameCommitment } from "./commitments";
+import { DISPUTE_CLASSES, KIND, PIP02_VERSION, SWAP_PROFILE } from "./constants.js";
+import { sameCommitment } from "./commitments.js";
 const isDecimalAmount = (value: string) => /^(0|[1-9]\d*)(\.\d+)?$/.test(value);
 
 export enum Direction {
@@ -107,10 +102,8 @@ export class ProtocolError extends Error {
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === "object" && !Array.isArray(v);
-const isTs = (v: unknown): v is number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const isTs = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
 // -- roles --------------------------------------------------------------------
 
@@ -137,92 +130,32 @@ export function counterpartyOf(root: SwapRoot, pk: string): string {
 
 // -- terms --------------------------------------------------------------------
 
-export function validateTerms(
-  terms: unknown,
-  rootExpiresAt: number,
-): SwapTerms {
-  if (!isObj(terms))
-    throw new ProtocolError("terms_invalid", "Terms must be an object");
+export function validateTerms(terms: unknown, rootExpiresAt: number): SwapTerms {
+  if (!isObj(terms)) throw new ProtocolError("terms_invalid", "Terms must be an object");
   const { direction, fiat, bitcoin, payment_channel, deadlines } = terms;
-  if (
-    Object.keys(terms).some(
-      (key) =>
-        ![
-          "direction",
-          "fiat",
-          "bitcoin",
-          "payment_channel",
-          "deadlines",
-        ].includes(key),
-    )
-  )
+  if (Object.keys(terms).some((key) => !["direction", "fiat", "bitcoin", "payment_channel", "deadlines"].includes(key)))
     throw new ProtocolError("terms_invalid", "Unknown public term field");
   if (direction !== "fiat_to_btc" && direction !== "btc_to_fiat")
     throw new ProtocolError("terms_invalid", "Unknown direction");
-  if (
-    !isObj(fiat) ||
-    typeof fiat.currency !== "string" ||
-    !/^[A-Z]{3}$/.test(fiat.currency)
-  )
+  if (!isObj(fiat) || typeof fiat.currency !== "string" || !/^[A-Z]{3}$/.test(fiat.currency))
     throw new ProtocolError("terms_invalid", "Fiat currency must be ISO 4217");
-  if (
-    typeof fiat.amount !== "string" ||
-    !isDecimalAmount(fiat.amount) ||
-    Number(fiat.amount) <= 0
-  )
-    throw new ProtocolError(
-      "terms_invalid",
-      "Fiat amount must be a positive decimal string",
-    );
+  if (typeof fiat.amount !== "string" || !isDecimalAmount(fiat.amount) || Number(fiat.amount) <= 0)
+    throw new ProtocolError("terms_invalid", "Fiat amount must be a positive decimal string");
   if (Object.keys(fiat).some((key) => !["currency", "amount"].includes(key)))
-    throw new ProtocolError(
-      "terms_invalid",
-      "Private fields are not allowed in public fiat terms",
-    );
-  if (
-    !isObj(bitcoin) ||
-    typeof bitcoin.amount !== "string" ||
-    !/^[1-9]\d*$/.test(bitcoin.amount)
-  )
-    throw new ProtocolError(
-      "terms_invalid",
-      "Bitcoin amount must be a positive integer string",
-    );
-  if (bitcoin.unit !== "sat")
-    throw new ProtocolError("terms_invalid", "Bitcoin unit must be sat");
-  if (
-    Object.keys(bitcoin).some(
-      (key) => !["amount", "unit", "network"].includes(key),
-    )
-  )
-    throw new ProtocolError(
-      "terms_invalid",
-      "Private fields are not allowed in public bitcoin terms",
-    );
+    throw new ProtocolError("terms_invalid", "Private fields are not allowed in public fiat terms");
+  if (!isObj(bitcoin) || typeof bitcoin.amount !== "string" || !/^[1-9]\d*$/.test(bitcoin.amount))
+    throw new ProtocolError("terms_invalid", "Bitcoin amount must be a positive integer string");
+  if (bitcoin.unit !== "sat") throw new ProtocolError("terms_invalid", "Bitcoin unit must be sat");
+  if (Object.keys(bitcoin).some((key) => !["amount", "unit", "network"].includes(key)))
+    throw new ProtocolError("terms_invalid", "Private fields are not allowed in public bitcoin terms");
   if (typeof bitcoin.network !== "string" || !bitcoin.network)
     throw new ProtocolError("terms_invalid", "Bitcoin network required");
-  if (
-    typeof payment_channel !== "string" ||
-    !/@[1-9]\d*$/.test(payment_channel)
-  )
-    throw new ProtocolError(
-      "terms_invalid",
-      "Payment channel must be versioned",
-    );
-  if (
-    !isObj(deadlines) ||
-    !isTs(deadlines.fiat_pay_by) ||
-    !isTs(deadlines.fiat_confirm_by)
-  )
+  if (typeof payment_channel !== "string" || !/@[1-9]\d*$/.test(payment_channel))
+    throw new ProtocolError("terms_invalid", "Payment channel must be versioned");
+  if (!isObj(deadlines) || !isTs(deadlines.fiat_pay_by) || !isTs(deadlines.fiat_confirm_by))
     throw new ProtocolError("terms_invalid", "Deadlines required");
-  if (!(
-    rootExpiresAt < deadlines.fiat_pay_by &&
-    deadlines.fiat_pay_by < deadlines.fiat_confirm_by
-  ))
-    throw new ProtocolError(
-      "terms_invalid",
-      "Deadlines must satisfy expires_at < fiat_pay_by < fiat_confirm_by",
-    );
+  if (!(rootExpiresAt < deadlines.fiat_pay_by && deadlines.fiat_pay_by < deadlines.fiat_confirm_by))
+    throw new ProtocolError("terms_invalid", "Deadlines must satisfy expires_at < fiat_pay_by < fiat_confirm_by");
   return {
     direction: direction as Direction,
     fiat: { currency: fiat.currency, amount: fiat.amount },
@@ -237,14 +170,9 @@ export function validateTerms(
 
 // -- root ---------------------------------------------------------------------
 
-export function parseRoot(
-  event: Event,
-  opts: { verify?: boolean } = {},
-): SwapRoot {
-  if (event.kind !== KIND.root)
-    throw new ProtocolError("root_kind", "Not a coordination root");
-  if (opts.verify !== false && !verifyEvent(event))
-    throw new ProtocolError("signature", "Invalid root signature");
+export function parseRoot(event: Event, opts: { verify?: boolean } = {}): SwapRoot {
+  if (event.kind !== KIND.root) throw new ProtocolError("root_kind", "Not a coordination root");
+  if (opts.verify !== false && !verifyEvent(event)) throw new ProtocolError("signature", "Invalid root signature");
 
   let content: unknown;
   try {
@@ -252,39 +180,23 @@ export function parseRoot(
   } catch {
     throw new ProtocolError("root_content", "Root content is not JSON");
   }
-  if (!isObj(content))
-    throw new ProtocolError("root_content", "Root content must be an object");
-  if (
-    Object.keys(content).some(
-      (k) =>
-        !["version", "profile", "terms", "expires_at", "commitments"].includes(
-          k,
-        ),
-    )
-  )
+  if (!isObj(content)) throw new ProtocolError("root_content", "Root content must be an object");
+  if (Object.keys(content).some((k) => !["version", "profile", "terms", "expires_at", "commitments"].includes(k)))
     throw new ProtocolError("root_content", "Unknown public root field");
-  if (content.version !== PIP02_VERSION)
-    throw new ProtocolError("version", "Unsupported PIP-02 version");
-  if (content.profile !== SWAP_PROFILE)
-    throw new ProtocolError("profile", "Unsupported profile");
-  if (
-    !isTs(event.created_at) ||
-    !isTs(content.expires_at) ||
-    content.expires_at <= event.created_at
-  )
+  if (content.version !== PIP02_VERSION) throw new ProtocolError("version", "Unsupported PIP-02 version");
+  if (content.profile !== SWAP_PROFILE) throw new ProtocolError("profile", "Unsupported profile");
+  if (!isTs(event.created_at) || !isTs(content.expires_at) || content.expires_at <= event.created_at)
     throw new ProtocolError("root_content", "expires_at required");
 
   const roles = new Map<string, string[]>();
   for (const tag of event.tags) {
     if (tag[0] !== "p" || !tag[3]) continue;
-    if (!HEX64.test(tag[1] ?? ""))
-      throw new ProtocolError("roles", "Invalid participant pubkey");
+    if (!HEX64.test(tag[1] ?? "")) throw new ProtocolError("roles", "Invalid participant pubkey");
     roles.set(tag[3], [...(roles.get(tag[3]) ?? []), tag[1]]);
   }
   const one = (role: string) => {
     const pks = roles.get(role) ?? [];
-    if (pks.length !== 1)
-      throw new ProtocolError("roles", `Root must bind exactly one ${role}`);
+    if (pks.length !== 1) throw new ProtocolError("roles", `Root must bind exactly one ${role}`);
     return pks[0];
   };
   const agent = one("swap/agent");
@@ -294,51 +206,30 @@ export function parseRoot(
   const resolver = one("core/resolver");
   const all = [agent, customer, escrow, resolver];
   if (new Set(all).size !== all.length)
-    throw new ProtocolError(
-      "roles",
-      "Profile does not permit one pubkey to hold several roles",
-    );
+    throw new ProtocolError("roles", "Profile does not permit one pubkey to hold several roles");
   if (event.pubkey !== agent && event.pubkey !== customer)
-    throw new ProtocolError(
-      "roles",
-      "Root signer must be an application participant",
-    );
+    throw new ProtocolError("roles", "Root signer must be an application participant");
 
-  const descE = event.tags.filter(
-    (t) => t[0] === "e" && t[3] === "escrow-version",
-  );
+  const descE = event.tags.filter((t) => t[0] === "e" && t[3] === "escrow-version");
   const descA = event.tags.filter((t) => t[0] === "a" && t[3] === "escrow");
   if (descE.length !== 1 || !HEX64.test(descE[0][1] ?? ""))
-    throw new ProtocolError(
-      "escrow_binding",
-      "Root must bind one exact escrow descriptor",
-    );
+    throw new ProtocolError("escrow_binding", "Root must bind one exact escrow descriptor");
   if (descA.length !== 1 || !/^30361:[0-9a-f]{64}:.+$/.test(descA[0][1] ?? ""))
-    throw new ProtocolError(
-      "escrow_binding",
-      "Root must bind one escrow descriptor address",
-    );
+    throw new ProtocolError("escrow_binding", "Root must bind one escrow descriptor address");
 
   const commitments: Record<string, CommitmentObject> = {};
   if (content.commitments !== undefined) {
-    if (!isObj(content.commitments))
-      throw new ProtocolError("commitments", "commitments must be an object");
+    if (!isObj(content.commitments)) throw new ProtocolError("commitments", "commitments must be an object");
     for (const [key, value] of Object.entries(content.commitments)) {
       if (key !== "quote" && key !== "private_terms")
-        throw new ProtocolError(
-          "commitments",
-          `Commitment key ${key} not permitted by profile`,
-        );
+        throw new ProtocolError("commitments", `Commitment key ${key} not permitted by profile`);
       if (
         !isObj(value) ||
         value.algorithm !== "sha256-bytes@1" ||
         typeof value.digest !== "string" ||
         !/^sha256:[0-9a-f]{64}$/.test(value.digest)
       )
-        throw new ProtocolError(
-          "commitments",
-          "Commitments must use sha256-bytes@1",
-        );
+        throw new ProtocolError("commitments", "Commitments must use sha256-bytes@1");
       commitments[key] = { algorithm: value.algorithm, digest: value.digest };
     }
   }
@@ -369,17 +260,12 @@ interface ParsedAction {
   data?: Record<string, unknown>;
 }
 
-function parseAction(
-  event: Event,
-  rootId: string,
-  verify: boolean,
-): ParsedAction | string {
+function parseAction(event: Event, rootId: string, verify: boolean): ParsedAction | string {
   if (event.kind !== KIND.action) return "not an action";
   if (verify && !verifyEvent(event)) return "invalid signature";
   const roots = event.tags.filter((t) => t[0] === "e" && t[3] === "root");
   const prevs = event.tags.filter((t) => t[0] === "e" && t[3] === "prev");
-  if (roots.length !== 1 || prevs.length !== 1)
-    return "must reference exactly one root and one prev";
+  if (roots.length !== 1 || prevs.length !== 1) return "must reference exactly one root and one prev";
   if (roots[0][1] !== rootId) return "different coordination";
   let content: unknown;
   try {
@@ -387,19 +273,11 @@ function parseAction(
   } catch {
     return "content is not JSON";
   }
-  if (
-    isObj(content) &&
-    Object.keys(content).some((k) => !["version", "action", "data"].includes(k))
-  )
+  if (isObj(content) && Object.keys(content).some((k) => !["version", "action", "data"].includes(k)))
     return "unknown public action field";
-  if (
-    !isObj(content) ||
-    content.version !== PIP02_VERSION ||
-    typeof content.action !== "string"
-  )
+  if (!isObj(content) || content.version !== PIP02_VERSION || typeof content.action !== "string")
     return "invalid action content";
-  if (content.data !== undefined && !isObj(content.data))
-    return "data must be an object";
+  if (content.data !== undefined && !isObj(content.data)) return "data must be an object";
   return {
     event,
     prev: prevs[0][1],
@@ -413,21 +291,14 @@ function validEvidence(value: unknown): boolean {
   return (
     Array.isArray(value) &&
     value.every(
-      (r) =>
-        isObj(r) &&
-        ["event", "commitment", "opaque"].includes(r.type as string) &&
-        typeof r.value === "string",
+      (r) => isObj(r) && ["event", "commitment", "opaque"].includes(r.type as string) && typeof r.value === "string",
     )
   );
 }
 
-function kernelDataOk(
-  data: Record<string, unknown> | undefined,
-  allowed: string[],
-): boolean {
+function kernelDataOk(data: Record<string, unknown> | undefined, allowed: string[]): boolean {
   if (!data) return true;
-  if (!Object.keys(data).every((k) => k === "evidence" || allowed.includes(k)))
-    return false;
+  if (!Object.keys(data).every((k) => k === "evidence" || allowed.includes(k))) return false;
   return validEvidence(data.evidence);
 }
 
@@ -473,40 +344,32 @@ function step(state: SwapState, a: ParsedAction): Step {
   const nonProposer = root.proposer === root.agent ? root.customer : root.agent;
   const { fiat_pay_by, fiat_confirm_by } = root.terms.deadlines;
 
-  if (state.disputed && a.action !== "core/resolve_dispute")
-    return fail("disputed: ordinary progress frozen");
+  if (state.disputed && a.action !== "core/resolve_dispute") return fail("disputed: ordinary progress frozen");
 
   switch (a.action) {
     case "core/accept":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
-      if (signer !== nonProposer)
-        return fail("only the non-proposing participant accepts");
-      if (state.status !== SwapStatus.PROPOSED)
-        return fail("not awaiting acceptance");
+      if (signer !== nonProposer) return fail("only the non-proposing participant accepts");
+      if (state.status !== SwapStatus.PROPOSED) return fail("not awaiting acceptance");
       if (t >= root.expiresAt) return fail("accepted after expires_at");
       return to(SwapStatus.ACCEPTED);
 
     case "core/decline":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
-      if (signer !== nonProposer)
-        return fail("only the non-proposing participant declines");
-      if (state.status !== SwapStatus.PROPOSED)
-        return fail("not awaiting acceptance");
+      if (signer !== nonProposer) return fail("only the non-proposing participant declines");
+      if (state.status !== SwapStatus.PROPOSED) return fail("not awaiting acceptance");
       return to(SwapStatus.DECLINED);
 
     case "core/cancel":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
-      if (state.status === SwapStatus.PROPOSED && signer === root.proposer)
-        return to(SwapStatus.CANCELLED);
-      if (state.status === SwapStatus.ACCEPTED && isParticipant)
-        return to(SwapStatus.CANCELLED);
+      if (state.status === SwapStatus.PROPOSED && signer === root.proposer) return to(SwapStatus.CANCELLED);
+      if (state.status === SwapStatus.ACCEPTED && isParticipant) return to(SwapStatus.CANCELLED);
       return fail("cancel not permitted now");
 
     case "core/expire":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
       if (!isParticipant) return fail("only participants record expiry");
-      if (state.status !== SwapStatus.PROPOSED)
-        return fail("only an unaccepted swap expires");
+      if (state.status !== SwapStatus.PROPOSED) return fail("only an unaccepted swap expires");
       if (t < root.expiresAt) return fail("not yet expired");
       return to(SwapStatus.EXPIRED);
 
@@ -517,14 +380,10 @@ function step(state: SwapState, a: ParsedAction): Step {
       return to(SwapStatus.SECURED);
 
     case "swap/fiat_sent": {
-      if (signer !== fiatSender(root))
-        return fail("only the fiat sender records fiat_sent");
+      if (signer !== fiatSender(root)) return fail("only the fiat sender records fiat_sent");
       if (state.status !== SwapStatus.SECURED) return fail("not secured");
       if (t >= fiat_pay_by) return fail("after fiat_pay_by");
-      if (
-        !a.data ||
-        Object.keys(a.data).some((key) => key !== "payment_reference")
-      )
+      if (!a.data || Object.keys(a.data).some((key) => key !== "payment_reference"))
         return fail("invalid public payment data");
       const ref = a.data?.payment_reference;
       if (!validPaymentReference(ref)) return fail("invalid payment_reference");
@@ -532,62 +391,46 @@ function step(state: SwapState, a: ParsedAction): Step {
     }
 
     case "swap/fiat_confirmed": {
-      if (signer !== fiatReceiver(root))
-        return fail("only the fiat receiver confirms");
+      if (signer !== fiatReceiver(root)) return fail("only the fiat receiver confirms");
       // Minmo deviation from pontmore/swap@1 (see DEVIATIONS.md): the fiat
       // receiver may confirm receipt straight from secured, without waiting
       // for the sender's fiat_sent, and then names the payment itself.
-      if (
-        state.status !== SwapStatus.SECURED &&
-        state.status !== SwapStatus.FIAT_SENT
-      )
-        return fail("not secured");
+      if (state.status !== SwapStatus.SECURED && state.status !== SwapStatus.FIAT_SENT) return fail("not secured");
       if (t >= fiat_confirm_by) return fail("after fiat_confirm_by");
-      if (
-        !a.data ||
-        Object.keys(a.data).some((key) => key !== "payment_reference")
-      )
+      if (!a.data || Object.keys(a.data).some((key) => key !== "payment_reference"))
         return fail("invalid public payment data");
       const ref = a.data?.payment_reference;
       if (state.status === SwapStatus.SECURED) {
-        if (!validPaymentReference(ref))
-          return fail("invalid payment_reference");
+        if (!validPaymentReference(ref)) return fail("invalid payment_reference");
         return to(SwapStatus.FIAT_CONFIRMED, { paymentReference: ref });
       }
-      if (!samePaymentReference(ref, state.paymentReference))
-        return fail("payment_reference mismatch");
+      if (!samePaymentReference(ref, state.paymentReference)) return fail("payment_reference mismatch");
       return to(SwapStatus.FIAT_CONFIRMED);
     }
 
     case "core/authorize_settlement":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
-      if (signer !== fiatReceiver(root))
-        return fail("only the fiat receiver authorizes settlement");
-      if (state.status !== SwapStatus.FIAT_CONFIRMED)
-        return fail("fiat not confirmed");
+      if (signer !== fiatReceiver(root)) return fail("only the fiat receiver authorizes settlement");
+      if (state.status !== SwapStatus.FIAT_CONFIRMED) return fail("fiat not confirmed");
       return to(SwapStatus.SETTLEMENT_AUTHORIZED);
 
     case "core/settle":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
       if (signer !== root.escrow) return fail("only the bound escrow settles");
-      if (state.status !== SwapStatus.SETTLEMENT_AUTHORIZED)
-        return fail("settlement not authorized");
+      if (state.status !== SwapStatus.SETTLEMENT_AUTHORIZED) return fail("settlement not authorized");
       return to(SwapStatus.SETTLED);
 
     case "core/authorize_refund":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
-      if (signer !== bitcoinProvider(root))
-        return fail("only the bitcoin provider authorizes refund");
-      if (state.status !== SwapStatus.SECURED)
-        return fail("refund only from secured without fiat_sent");
+      if (signer !== bitcoinProvider(root)) return fail("only the bitcoin provider authorizes refund");
+      if (state.status !== SwapStatus.SECURED) return fail("refund only from secured without fiat_sent");
       if (t < fiat_pay_by) return fail("fiat_pay_by has not elapsed");
       return to(SwapStatus.REFUND_AUTHORIZED);
 
     case "core/refund":
       if (!kernelDataOk(a.data, [])) return fail("invalid data");
       if (signer !== root.escrow) return fail("only the bound escrow refunds");
-      if (state.status !== SwapStatus.REFUND_AUTHORIZED)
-        return fail("refund not authorized");
+      if (state.status !== SwapStatus.REFUND_AUTHORIZED) return fail("refund not authorized");
       return to(SwapStatus.REFUNDED);
 
     case "core/open_dispute": {
@@ -595,10 +438,7 @@ function step(state: SwapState, a: ParsedAction): Step {
       if (!isParticipant) return fail("only participants open disputes");
       if (state.status === SwapStatus.PROPOSED) return fail("not accepted");
       const cls = a.data?.class;
-      if (
-        cls !== undefined &&
-        !(DISPUTE_CLASSES as readonly string[]).includes(cls as string)
-      )
+      if (cls !== undefined && !(DISPUTE_CLASSES as readonly string[]).includes(cls as string))
         return fail("unknown dispute class");
       return {
         ok: true,
@@ -616,13 +456,10 @@ function step(state: SwapState, a: ParsedAction): Step {
     }
 
     case "core/resolve_dispute": {
-      if (!kernelDataOk(a.data, ["policy", "effect"]))
-        return fail("invalid data");
-      if (signer !== root.resolver)
-        return fail("only the bound resolver resolves");
+      if (!kernelDataOk(a.data, ["policy", "effect"])) return fail("invalid data");
+      if (signer !== root.resolver) return fail("only the bound resolver resolves");
       if (!state.disputed || !state.dispute) return fail("not disputed");
-      if (typeof a.data?.policy !== "string" || !a.data.policy)
-        return fail("policy required");
+      if (typeof a.data?.policy !== "string" || !a.data.policy) return fail("policy required");
       const effect = a.data.effect;
       const base = {
         ...state,
@@ -634,15 +471,13 @@ function step(state: SwapState, a: ParsedAction): Step {
         case "resume":
           return { ok: true, next: { ...base, status: pre } };
         case "authorize_settlement":
-          if (!SECURED_OR_LATER.has(pre))
-            return fail("no settlement before secure");
+          if (!SECURED_OR_LATER.has(pre)) return fail("no settlement before secure");
           return {
             ok: true,
             next: { ...base, status: SwapStatus.SETTLEMENT_AUTHORIZED },
           };
         case "authorize_refund":
-          if (!SECURED_OR_LATER.has(pre))
-            return fail("no refund before secure");
+          if (!SECURED_OR_LATER.has(pre)) return fail("no refund before secure");
           return {
             ok: true,
             next: { ...base, status: SwapStatus.REFUND_AUTHORIZED },
@@ -664,11 +499,7 @@ function step(state: SwapState, a: ParsedAction): Step {
  * Replay a root and any set of candidate action events (unordered, possibly
  * duplicated or foreign) into the derived swap state.
  */
-export function reconstruct(
-  root: SwapRoot,
-  events: Iterable<Event>,
-  opts: { verify?: boolean } = {},
-): SwapState {
+export function reconstruct(root: SwapRoot, events: Iterable<Event>, opts: { verify?: boolean } = {}): SwapState {
   const verify = opts.verify !== false;
   let state: SwapState = {
     root,
@@ -688,8 +519,7 @@ export function reconstruct(
     seen.add(ev.id);
     const parsed = parseAction(ev, root.id, verify);
     if (typeof parsed === "string") {
-      if (parsed !== "different coordination")
-        state.rejected.push({ id: ev.id, reason: parsed });
+      if (parsed !== "different coordination") state.rejected.push({ id: ev.id, reason: parsed });
       continue;
     }
     byPrev.set(parsed.prev, [...(byPrev.get(parsed.prev) ?? []), parsed]);
@@ -742,9 +572,6 @@ export function isLapsed(state: SwapState, now: number): boolean {
   return state.status === SwapStatus.PROPOSED && now >= state.root.expiresAt;
 }
 
-export function findAction(
-  state: SwapState,
-  action: string,
-): AppliedAction | undefined {
+export function findAction(state: SwapState, action: string): AppliedAction | undefined {
   return state.chain.find((a) => a.action === action);
 }

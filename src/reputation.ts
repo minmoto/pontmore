@@ -1,5 +1,5 @@
-import { assertEvent, parseDescriptor } from "./discovery";
-import type { Event } from "./nostr";
+import { assertEvent, parseDescriptor } from "./discovery.js";
+import type { Event } from "./nostr.js";
 
 export enum LegacyVolumeBand {
   UNDER_10K = "under-10k",
@@ -43,27 +43,17 @@ export function verifiedLegacyReputation(
           event.pubkey !== trustedDescriptor.pubkey ||
           event.created_at > now + 30 ||
           !event.tags.some((t) => t[0] === "p" && t[1] === agent) ||
-          !event.tags.some(
-            (t) => t[0] === "L" && t[1] === "pontmore/reputation",
-          ) ||
-          !event.tags.some(
-            (t) =>
-              t[0] === "l" &&
-              t[1] === "legacy-minmo" &&
-              t[2] === "pontmore/reputation",
-          )
+          !event.tags.some((t) => t[0] === "L" && t[1] === "pontmore/reputation") ||
+          !event.tags.some((t) => t[0] === "l" && t[1] === "legacy-minmo" && t[2] === "pontmore/reputation")
         )
           return [];
         const value = JSON.parse(event.content) as LegacyReputation;
         if (
           value.version !== 1 ||
           value.source !== "minmo-legacy" ||
-          ![
-            value.completed,
-            value.resolvedDisputes,
-            value.refunded,
-            value.agentCancelled,
-          ].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+          ![value.completed, value.resolvedDisputes, value.refunded, value.agentCancelled].every(
+            (n) => Number.isSafeInteger(n) && n >= 0,
+          ) ||
           ![value.firstCompletedMonth, value.lastCompletedMonth].every(
             (m) => m === null || /^\d{4}-(0[1-9]|1[0-2])$/.test(m),
           )
@@ -74,12 +64,9 @@ export function verifiedLegacyReputation(
           !Number.isFinite(Date.parse(value.cutover)) ||
           Date.parse(value.cutover) > now * 1000 ||
           !/^\d{4}-\d{2}-\d{2}$/.test(value.computedOn) ||
-          !Object.values(LegacyVolumeBand).includes(
-            value.completedVolumeBand,
-          ) ||
+          !Object.values(LegacyVolumeBand).includes(value.completedVolumeBand) ||
           (value.medianCompletionMinutes !== null &&
-            (!Number.isSafeInteger(value.medianCompletionMinutes) ||
-              value.medianCompletionMinutes < 0))
+            (!Number.isSafeInteger(value.medianCompletionMinutes) || value.medianCompletionMinutes < 0))
         )
           return [];
         return [{ event, value }];
@@ -87,11 +74,7 @@ export function verifiedLegacyReputation(
         return [];
       }
     })
-    .sort(
-      (a, b) =>
-        b.event.created_at - a.event.created_at ||
-        a.event.id.localeCompare(b.event.id),
-    );
+    .sort((a, b) => b.event.created_at - a.event.created_at || a.event.id.localeCompare(b.event.id));
   return valid[0]?.value ?? null;
 }
 export function legacyReputationLabel(value: LegacyReputation): string {

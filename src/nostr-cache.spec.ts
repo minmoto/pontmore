@@ -10,7 +10,7 @@ import {
   type Event,
   type RelayFilter,
   type RelayPort,
-} from "./index";
+} from "./index.js";
 
 const key = () => schnorr.utils.randomPrivateKey();
 const pub = (secret: Uint8Array) => bytesToHex(schnorr.getPublicKey(secret));
@@ -18,17 +18,11 @@ const pub = (secret: Uint8Array) => bytesToHex(schnorr.getPublicKey(secret));
 describe("verifyEvent", () => {
   it("keeps rejecting altered events after the original verified", () => {
     const secret = key();
-    const event = signEvent(
-      { kind: 1, created_at: 1_800_000_000, tags: [], content: "a" },
-      secret,
-    );
+    const event = signEvent({ kind: 1, created_at: 1_800_000_000, tags: [], content: "a" }, secret);
     expect(verifyEvent(event)).toBe(true);
     expect(verifyEvent(event)).toBe(true);
     expect(verifyEvent({ ...event, content: "b" })).toBe(false);
-    const other = signEvent(
-      { kind: 1, created_at: 1_800_000_000, tags: [], content: "a" },
-      key(),
-    );
+    const other = signEvent({ kind: 1, created_at: 1_800_000_000, tags: [], content: "a" }, key());
     expect(verifyEvent({ ...event, sig: other.sig })).toBe(false);
     expect(verifyEvent({ ...other, pubkey: event.pubkey })).toBe(false);
   });
@@ -57,14 +51,10 @@ describe("giftWrapTransport inbox", () => {
         return work(secret);
       };
     const outbox = giftWrapTransport(pub(sender), withSecret(sender), relays);
-    const inbox = giftWrapTransport(
-      pub(recipient),
-      withSecret(recipient),
-      relays,
-    );
+    const inbox = giftWrapTransport(pub(recipient), withSecret(recipient), relays);
     const message = (bytes: string) => ({
       version: 1 as const,
-      profile: SWAP_PROFILE,
+      profile: SWAP_PROFILE as typeof SWAP_PROFILE,
       kind: PrivateMessageKind.RECORD,
       root: "ab".repeat(32),
       participants: [pub(sender), pub(recipient)],
@@ -96,17 +86,12 @@ describe("giftWrapTransport inbox", () => {
     expect(first[0].sender).toBe(t.sender);
     expect(t.unlocks()).toBe(before + 1);
 
-    expect((await t.inbox.inbox()).map((m) => m.message.bytes)).toEqual([
-      "one",
-    ]);
+    expect((await t.inbox.inbox()).map((m) => m.message.bytes)).toEqual(["one"]);
     expect(t.unlocks()).toBe(before + 1);
 
     await t.send("two");
     const afterSend = t.unlocks();
-    expect((await t.inbox.inbox()).map((m) => m.message.bytes).sort()).toEqual([
-      "one",
-      "two",
-    ]);
+    expect((await t.inbox.inbox()).map((m) => m.message.bytes).sort()).toEqual(["one", "two"]);
     expect(t.unlocks()).toBe(afterSend + 1);
   });
 
@@ -120,8 +105,6 @@ describe("giftWrapTransport inbox", () => {
         ...wrap,
         content: wrap.content.slice(0, -4) + "AAAA",
       });
-    expect((await t.inbox.inbox()).map((m) => m.message.bytes)).toEqual([
-      "one",
-    ]);
+    expect((await t.inbox.inbox()).map((m) => m.message.bytes)).toEqual(["one"]);
   });
 });

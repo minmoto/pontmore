@@ -32,13 +32,10 @@ import {
   type RelayFilter,
   type RuntimePorts,
   type StoragePort,
-} from "./index";
+} from "./index.js";
 
 const secrets = [1, 2, 3, 4].map((n) => new Uint8Array(32).fill(n));
-const pubkeys = secrets.map(
-  (sk) =>
-    signEvent({ kind: 0, created_at: 1, tags: [], content: "" }, sk).pubkey,
-);
+const pubkeys = secrets.map((sk) => signEvent({ kind: 0, created_at: 1, tags: [], content: "" }, sk).pubkey);
 const [agent, customer, escrow, resolver] = pubkeys;
 const time = 1_800_000_000;
 const descriptor = signEvent(
@@ -88,8 +85,7 @@ const offer = signEvent(
 function memory(): StoragePort {
   const values = new Map<string, string>();
   return {
-    read: async <T>(key: string) =>
-      values.has(key) ? (JSON.parse(values.get(key)!) as T) : null,
+    read: async <T>(key: string) => (values.has(key) ? (JSON.parse(values.get(key)!) as T) : null),
     write: async (key, value) => {
       values.set(key, JSON.stringify(value));
     },
@@ -119,18 +115,13 @@ function fixture() {
           (e) =>
             (!filter.kinds || filter.kinds.includes(e.kind)) &&
             (!filter.authors || filter.authors.includes(e.pubkey)) &&
-            (!filter["#e"] ||
-              e.tags.some(
-                (t) => t[0] === "e" && filter["#e"]!.includes(t[1]),
-              )) &&
-            (!filter["#d"] ||
-              e.tags.some((t) => t[0] === "d" && filter["#d"]!.includes(t[1]))),
+            (!filter["#e"] || e.tags.some((t) => t[0] === "e" && filter["#e"]!.includes(t[1]))) &&
+            (!filter["#d"] || e.tags.some((t) => t[0] === "d" && filter["#d"]!.includes(t[1]))),
         );
       },
       publish: async (event) => {
         if (publicationFailure) throw new Error("relay offline");
-        if (!publicEvents.some((e) => e.id === event.id))
-          publicEvents.push(event);
+        if (!publicEvents.some((e) => e.id === event.id)) publicEvents.push(event);
       },
     },
     privateTransport: {
@@ -140,10 +131,7 @@ function fixture() {
           message: JSON.parse(JSON.stringify(message)),
         });
       },
-      inbox: async () =>
-        mailbox.filter((m) =>
-          m.message.participants.includes(pubkeys[identity]),
-        ),
+      inbox: async () => mailbox.filter((m) => m.message.participants.includes(pubkeys[identity])),
     },
     escrow: {
       quote: async (input) => {
@@ -171,9 +159,7 @@ function fixture() {
           feeBps: 20,
           policyVersion: 1,
           privateTerms: input.privateTerms,
-          ...(input.destination
-            ? { sealedDestination: `sealed:${input.destination.value}` }
-            : {}),
+          ...(input.destination ? { sealedDestination: `sealed:${input.destination.value}` } : {}),
         };
         return {
           quoteBytes: JSON.stringify(
@@ -193,21 +179,12 @@ function fixture() {
         executions.push(input);
         const state = reconstruct(parseRoot(input.root), input.actions);
         let action: SwapAction | undefined;
-        if (state.status === SwapStatus.ACCEPTED && funded)
-          action = SwapAction.SECURE;
-        if (state.status === SwapStatus.SETTLEMENT_AUTHORIZED)
-          action = SwapAction.SETTLE;
+        if (state.status === SwapStatus.ACCEPTED && funded) action = SwapAction.SECURE;
+        if (state.status === SwapStatus.SETTLEMENT_AUTHORIZED) action = SwapAction.SETTLE;
         return {
           payoutSats: "9980",
           fundingInvoice: "invoice-10000",
-          events: action
-            ? [
-                signEvent(
-                  actionTemplate(input.root.id, state.tip, action, time + 2),
-                  secrets[2],
-                ),
-              ]
-            : [],
+          events: action ? [signEvent(actionTemplate(input.root.id, state.tip, action, time + 2), secrets[2])] : [],
         };
       },
     },
@@ -219,8 +196,7 @@ function fixture() {
         funded = true;
         return PaymentOutcome.SUCCESS;
       },
-      lookupInvoice: async () =>
-        funded ? PaymentOutcome.SUCCESS : PaymentOutcome.UNKNOWN,
+      lookupInvoice: async () => (funded ? PaymentOutcome.SUCCESS : PaymentOutcome.UNKNOWN),
     },
   });
   return {
@@ -262,8 +238,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
           content: JSON.stringify({
             version: UNFUNDED_CLOSURE,
             root: input.root.id,
-            forkIds: validateRecord({ ...proposed, actions: input.actions })
-              .forkIds,
+            forkIds: validateRecord({ ...proposed, actions: input.actions }).forkIds,
           }),
         },
         secrets[receiptSigner],
@@ -274,10 +249,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     const tip = validateRecord(accepted).tip;
     for (const signer of [0, 1])
       f.publicEvents.push(
-        signEvent(
-          actionTemplate(proposed.root.id, tip, SwapAction.CANCEL, time + 3),
-          secrets[signer],
-        ),
+        signEvent(actionTemplate(proposed.root.id, tip, SwapAction.CANCEL, time + 3), secrets[signer]),
       );
     const held = (await desk.records())[0];
     expect(validateRecord(held).forked).toBe(true);
@@ -305,9 +277,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     });
     const request = (await desk.records())[0];
     f.setNow(time + 120);
-    await expect(desk.act(request, SwapAction.ACCEPT)).rejects.toThrow(
-      "This request expired before it was accepted",
-    );
+    await expect(desk.act(request, SwapAction.ACCEPT)).rejects.toThrow("This request expired before it was accepted");
   });
 
   it("two independent identities reconstruct and complete a swap using relays and a custody port", async () => {
@@ -333,21 +303,13 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     accepted = await desk.fund(accepted);
     expect(validateRecord(accepted).status).toBe(SwapStatus.SECURED);
     const receipt = commit("private receipt");
-    const sent = await user.act(
-      (await user.records())[0],
-      SwapAction.FIAT_SENT,
-      { payment_reference: receipt },
-    );
-    let confirmed = await desk.act(
-      (await desk.records())[0],
-      SwapAction.FIAT_CONFIRMED,
-      { payment_reference: receipt },
-    );
+    const sent = await user.act((await user.records())[0], SwapAction.FIAT_SENT, { payment_reference: receipt });
+    let confirmed = await desk.act((await desk.records())[0], SwapAction.FIAT_CONFIRMED, {
+      payment_reference: receipt,
+    });
     confirmed = await desk.act(confirmed, SwapAction.AUTHORIZE_SETTLEMENT);
     await desk.execute(confirmed);
-    expect(validateRecord((await user.records())[0]).status).toBe(
-      SwapStatus.SETTLED,
-    );
+    expect(validateRecord((await user.records())[0]).status).toBe(SwapStatus.SETTLED);
     expect(f.payments()).toBe(1);
     // A fresh client with empty local storage recovers private bytes and public state from peers/relays.
     const freshPorts = f.ports(1);
@@ -369,9 +331,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     const settling = await desk.confirmFiatReceived(accepted, "QWE123ABC");
     const state = validateRecord(settling);
     expect(state.status).toBe(SwapStatus.SETTLEMENT_AUTHORIZED);
-    expect(state.chain.map((a) => a.action)).not.toContain(
-      SwapAction.FIAT_SENT,
-    );
+    expect(state.chain.map((a) => a.action)).not.toContain(SwapAction.FIAT_SENT);
     await desk.execute(settling);
     const late = await user.recordFiatSent(proposed, "QWE123ABC");
     expect(validateRecord(late).status).toBe(SwapStatus.SETTLED);
@@ -393,9 +353,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     // The stale copy still reads "secured"; replaying it must not throw.
     const again = await desk.confirmFiatReceived(secured, "QWE123ABC");
     expect(validateRecord(again).status).toBe(SwapStatus.SETTLEMENT_AUTHORIZED);
-    expect(validateRecord(again).chain).toHaveLength(
-      validateRecord(settling).chain.length,
-    );
+    expect(validateRecord(again).chain).toHaveLength(validateRecord(settling).chain.length);
     await desk.execute(settling);
     const done = await desk.confirmFiatReceived(secured, "QWE123ABC");
     expect(validateRecord(done).status).toBe(SwapStatus.SETTLED);
@@ -410,10 +368,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
       channel: "mpesa-ke-kes@1",
       paymentDetails: {},
     });
-    const accepted = await desk.act(
-      (await desk.records())[0],
-      SwapAction.ACCEPT,
-    );
+    const accepted = await desk.act((await desk.records())[0], SwapAction.ACCEPT);
     // The desk gives its destination first; the escrow answers with its invoice.
     const bound = await desk.bindWalletDestination(accepted, true);
     const before = f.executions.length;
@@ -436,8 +391,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
         paymentDetails: {},
       });
     const reads = f.descriptorReads();
-    for (const record of await desk.records())
-      await desk.act(record, SwapAction.ACCEPT);
+    for (const record of await desk.records()) await desk.act(record, SwapAction.ACCEPT);
     expect(f.descriptorReads() - reads).toBe(1);
   });
 
@@ -474,20 +428,12 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     });
     let accepted = await desk.act((await desk.records())[0], SwapAction.ACCEPT);
     accepted = await desk.fund(accepted);
-    const sent = await user.recordFiatSent(
-      (await user.records())[0],
-      "QWE123ABC",
-    );
+    const sent = await user.recordFiatSent((await user.records())[0], "QWE123ABC");
     expect(validateRecord(sent).status).toBe(SwapStatus.FIAT_SENT);
-    const settling = await desk.confirmFiatReceived(
-      (await desk.records())[0],
-      "ignored-when-sender-named-it",
-    );
+    const settling = await desk.confirmFiatReceived((await desk.records())[0], "ignored-when-sender-named-it");
     const state = validateRecord(settling);
     expect(state.status).toBe(SwapStatus.SETTLEMENT_AUTHORIZED);
-    expect(state.paymentReference).toEqual(
-      validateRecord(sent).paymentReference,
-    );
+    expect(state.paymentReference).toEqual(validateRecord(sent).paymentReference);
   });
   it("takes a quote whose accept window outlasts the offer", async () => {
     const f = fixture(),
@@ -502,15 +448,12 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     const record = await user.propose(offer, input);
     expect(parseRoot(record.root).expiresAt).toBe(time + 301);
     f.setQuoteExpiresAt(time + 1 + MAX_QUOTE_WINDOW_SECS + 1);
-    await expect(user.propose(offer, input)).rejects.toThrow(
-      "Quote is incompatible",
-    );
+    await expect(user.propose(offer, input)).rejects.toThrow("Quote is incompatible");
   });
   it("seals a destination given at the start into the signed quote", async () => {
     const f = fixture(),
       user = new RelaySwapEngine(f.ports(1));
-    const quoted = (p: { quoteBytes: string }) =>
-      JSON.parse(JSON.parse(p.quoteBytes).content).sealedDestination;
+    const quoted = (p: { quoteBytes: string }) => JSON.parse(JSON.parse(p.quoteBytes).content).sealedDestination;
     const input = {
       fiatAmount: "1000",
       channel: "mpesa-ke-kes@1",
@@ -534,9 +477,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     ]);
     expect(quoted(wallet)).toBe("sealed:invoice-9980");
     const record = await user.proposePrepared(wallet);
-    expect(
-      JSON.parse(JSON.parse(record.quoteBytes).content).sealedDestination,
-    ).toBe("sealed:invoice-9980");
+    expect(JSON.parse(JSON.parse(record.quoteBytes).content).sealedDestination).toBe("sealed:invoice-9980");
   });
   it("still starts the swap when the wallet can't make an invoice", async () => {
     const f = fixture(),
@@ -551,9 +492,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
       walletDestination: true,
     });
     expect(f.quoteRequests).toHaveLength(1);
-    expect(
-      JSON.parse(JSON.parse(prepared.quoteBytes).content).sealedDestination,
-    ).toBeUndefined();
+    expect(JSON.parse(JSON.parse(prepared.quoteBytes).content).sealedDestination).toBeUndefined();
   });
   it("keeps the wallet's payout invoice on the record across refreshes", async () => {
     const f = fixture(),
@@ -598,9 +537,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
         },
       },
     });
-    expect(
-      new RelaySwapEngine(f.ports(0)).watch(() => undefined),
-    ).toBeUndefined();
+    expect(new RelaySwapEngine(f.ports(0)).watch(() => undefined)).toBeUndefined();
     let changes = 0;
     const stop = desk.watch(() => changes++)!;
     expect(inboxWatches).toBe(1);
@@ -651,10 +588,7 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     await expect(desk.records()).rejects.toThrow("relay offline");
     failSteps = false;
     await desk.records();
-    expect(reads.slice(1)).toEqual([
-      time + 1 - INBOX_LOOKBACK_SECS,
-      time + 1 - INBOX_LOOKBACK_SECS,
-    ]);
+    expect(reads.slice(1)).toEqual([time + 1 - INBOX_LOOKBACK_SECS, time + 1 - INBOX_LOOKBACK_SECS]);
     await desk.records();
     expect(reads[3]).toBe(time + 50 - INBOX_LOOKBACK_SECS);
   });
@@ -696,8 +630,6 @@ describe("portable relay runtime without a Minmo coordination API", () => {
     expect(pending).toHaveLength(1);
     f.failPublish(false);
     await new RelaySwapEngine(f.ports(1)).client.flush();
-    expect(
-      f.publicEvents.filter((e) => e.kind === EventKind.ROOT).map((e) => e.id),
-    ).toEqual([pending![0].event.id]);
+    expect(f.publicEvents.filter((e) => e.kind === EventKind.ROOT).map((e) => e.id)).toEqual([pending![0].event.id]);
   });
 });

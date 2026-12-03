@@ -1,8 +1,8 @@
-import type { Event, EventTemplate } from "./nostr";
-import { assertEvent, tagValue } from "./discovery";
-import { commit } from "./commitments";
-import { EventKind, SERVICE_VERSION } from "./constants";
-import { ProtocolError, type SwapTerms } from "./swap";
+import type { Event, EventTemplate } from "./nostr.js";
+import { assertEvent, tagValue } from "./discovery.js";
+import { commit } from "./commitments.js";
+import { EventKind, SERVICE_VERSION } from "./constants.js";
+import { ProtocolError, type SwapTerms } from "./swap.js";
 export interface ServiceDestination {
   type: string;
   value: string;
@@ -84,11 +84,7 @@ export interface NativeSwapRecord {
   closure?: Event;
 }
 export const UNFUNDED_CLOSURE = "minmo/unfunded-conflict-closure@1";
-export function validateClosureReceipt(
-  event: Event,
-  root: string,
-  escrow: string,
-): void {
+export function validateClosureReceipt(event: Event, root: string, escrow: string): void {
   assertEvent(event);
   const data = JSON.parse(event.content);
   if (
@@ -100,9 +96,7 @@ export function validateClosureReceipt(
     !Array.isArray(data.forkIds) ||
     data.forkIds.length < 2 ||
     new Set(data.forkIds).size !== data.forkIds.length ||
-    data.forkIds.some(
-      (id: unknown) => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id),
-    )
+    data.forkIds.some((id: unknown) => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id))
   )
     throw new ProtocolError("closure", "Invalid escrow closure receipt");
 }
@@ -124,22 +118,10 @@ export function httpAuthTemplate(
     kind: EventKind.HTTP_AUTH,
     created_at: createdAt,
     content: "",
-    tags: [
-      ["u", url],
-      ["method", method],
-      ...(body === undefined
-        ? []
-        : [["payload", commit(body).digest.slice(7)]]),
-    ],
+    tags: [["u", url], ["method", method], ...(body === undefined ? [] : [["payload", commit(body).digest.slice(7)]])],
   };
 }
-export function verifyHttpAuth(
-  event: Event,
-  url: string,
-  method: string,
-  now: number,
-  body?: string,
-): string {
+export function verifyHttpAuth(event: Event, url: string, method: string, now: number, body?: string): string {
   assertEvent(event);
   if (
     event.kind !== EventKind.HTTP_AUTH ||
@@ -147,8 +129,7 @@ export function verifyHttpAuth(
     Math.abs(event.created_at - now) > 60 ||
     tagValue(event, "u") !== url ||
     tagValue(event, "method") !== method ||
-    (body !== undefined &&
-      tagValue(event, "payload") !== commit(body).digest.slice(7))
+    (body !== undefined && tagValue(event, "payload") !== commit(body).digest.slice(7))
   )
     throw new ProtocolError("http_auth", "Invalid signed request");
   return event.pubkey;

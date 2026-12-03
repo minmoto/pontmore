@@ -1,6 +1,6 @@
-import { verifyEvent, type Event, type EventTemplate } from "./nostr";
-import { EventKind, SERVICE_VERSION, SWAP_PROFILE } from "./constants";
-import { Direction, ProtocolError, type SwapRoot } from "./swap";
+import { verifyEvent, type Event, type EventTemplate } from "./nostr.js";
+import { EventKind, SERVICE_VERSION, SWAP_PROFILE } from "./constants.js";
+import { Direction, ProtocolError, type SwapRoot } from "./swap.js";
 
 export enum OfferStatus {
   PENDING = "pending",
@@ -38,17 +38,12 @@ export interface Descriptor {
   networks: string[];
   schemaUrl: string;
 }
-export const hexKey = (v: unknown): v is string =>
-  typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+export const hexKey = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 export const positiveDecimal = (v: unknown): v is string =>
-  typeof v === "string" &&
-  v.length <= 64 &&
-  /^(0|[1-9]\d*)(\.\d{1,18})?$/.test(v) &&
-  /[1-9]/.test(v);
+  typeof v === "string" && v.length <= 64 && /^(0|[1-9]\d*)(\.\d{1,18})?$/.test(v) && /[1-9]/.test(v);
 export function tagValue(event: Event, name: string): string {
   const tags = event.tags.filter((t) => t[0] === name);
-  if (tags.length !== 1 || tags[0].length !== 2)
-    throw new ProtocolError("tag", `Expected one ${name} tag`);
+  if (tags.length !== 1 || tags[0].length !== 2) throw new ProtocolError("tag", `Expected one ${name} tag`);
   return tags[0][1];
 }
 export function assertEvent(event: Event): void {
@@ -62,10 +57,7 @@ export function assertEvent(event: Event): void {
     !Array.isArray(event.tags) ||
     event.tags.length > 64 ||
     event.tags.some(
-      (t) =>
-        !Array.isArray(t) ||
-        t.length > 16 ||
-        t.some((v) => typeof v !== "string" || v.length > 4096),
+      (t) => !Array.isArray(t) || t.length > 16 || t.some((v) => typeof v !== "string" || v.length > 4096),
     ) ||
     !hexKey(event.id) ||
     !hexKey(event.pubkey) ||
@@ -74,10 +66,7 @@ export function assertEvent(event: Event): void {
   )
     throw new ProtocolError("signature", "Invalid signed event");
 }
-export function offerTemplate(
-  offer: OfferTerms,
-  createdAt: number,
-): EventTemplate {
+export function offerTemplate(offer: OfferTerms, createdAt: number): EventTemplate {
   return {
     kind: EventKind.OFFER,
     created_at: createdAt,
@@ -111,11 +100,7 @@ export function offerTemplate(
 /** The longest an offer may last: clients reject anything longer. */
 export const MAX_OFFER_LIFETIME_SECS = 30 * 60;
 
-export function parseOffer(
-  event: Event,
-  now: number,
-  allowExpired = false,
-): SignedOffer {
+export function parseOffer(event: Event, now: number, allowExpired = false): SignedOffer {
   assertEvent(event);
   if (
     event.kind !== EventKind.OFFER ||
@@ -126,20 +111,14 @@ export function parseOffer(
   )
     throw new ProtocolError("offer", "Unsupported offer");
   const side = tagValue(event, "k");
-  if (side !== "buy" && side !== "sell")
-    throw new ProtocolError("offer", "Unknown offer direction");
-  const direction =
-    side === "sell" ? Direction.FIAT_TO_BTC : Direction.BTC_TO_FIAT;
+  if (side !== "buy" && side !== "sell") throw new ProtocolError("offer", "Unknown offer direction");
+  const direction = side === "sell" ? Direction.FIAT_TO_BTC : Direction.BTC_TO_FIAT;
   const currency = tagValue(event, "f"),
     price = tagValue(event, "price");
   const ranges = event.tags.filter((t) => t[0] === "fa");
   const channels = event.tags.filter((t) => t[0] === "channels");
-  const descriptors = event.tags.filter(
-    (t) => t[0] === "a" && t[3] === "escrow",
-  );
-  const resolvers = event.tags.filter(
-    (t) => t[0] === "p" && t[3] === "core/resolver",
-  );
+  const descriptors = event.tags.filter((t) => t[0] === "a" && t[3] === "escrow");
+  const resolvers = event.tags.filter((t) => t[0] === "p" && t[3] === "core/resolver");
   const expiresAt = Number(tagValue(event, "expires_at"));
   const status = tagValue(event, "s");
   if (
@@ -168,8 +147,7 @@ export function parseOffer(
   )
     throw new ProtocolError("offer", "Invalid or expired offer");
   const automated = tagValue(event, "automated");
-  if (automated !== "true" && automated !== "false")
-    throw new ProtocolError("offer", "Invalid automation claim");
+  if (automated !== "true" && automated !== "false") throw new ProtocolError("offer", "Invalid automation claim");
   return {
     event,
     direction,
@@ -188,8 +166,7 @@ export function parseOffer(
   };
 }
 function decimal(value: string): [bigint, bigint] {
-  if (!positiveDecimal(value))
-    throw new ProtocolError("amount", "Invalid decimal amount");
+  if (!positiveDecimal(value)) throw new ProtocolError("amount", "Invalid decimal amount");
   const [integer, fraction = ""] = value.split(".");
   return [BigInt(integer + fraction), 10n ** BigInt(fraction.length)];
 }
@@ -200,38 +177,23 @@ export function compareDecimal(a: string, b: string): number {
   return delta < 0n ? -1 : delta > 0n ? 1 : 0;
 }
 /** Exact arithmetic; customer buys round down, customer sells round up. */
-export function satsForOffer(
-  offer: Pick<OfferTerms, "price" | "direction">,
-  fiat: string,
-): string {
+export function satsForOffer(offer: Pick<OfferTerms, "price" | "direction">, fiat: string): string {
   const [f, fs] = decimal(fiat),
     [p, ps] = decimal(offer.price);
   const numerator = f * ps * 100_000_000n,
     denominator = fs * p;
-  return (
-    (numerator +
-      (offer.direction === Direction.BTC_TO_FIAT ? denominator - 1n : 0n)) /
-    denominator
-  ).toString();
+  return ((numerator + (offer.direction === Direction.BTC_TO_FIAT ? denominator - 1n : 0n)) / denominator).toString();
 }
 /** Offer bounds use cents, rounded inward so the signed range stays fillable. */
-export function fiatForSats(
-  price: string,
-  sats: string,
-  roundUp: boolean,
-): string {
+export function fiatForSats(price: string, sats: string, roundUp: boolean): string {
   const [p, ps] = decimal(price),
     denominator = ps * 100_000_000n;
-  const cents =
-    (BigInt(sats) * p * 100n + (roundUp ? denominator - 1n : 0n)) / denominator;
+  const cents = (BigInt(sats) * p * 100n + (roundUp ? denominator - 1n : 0n)) / denominator;
   return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
 }
 /** Whether an amount is within an offer's limits. */
 export function offerFits(offer: OfferTerms, amount: string): boolean {
-  return (
-    compareDecimal(amount, offer.minFiat) >= 0 &&
-    compareDecimal(amount, offer.maxFiat) <= 0
-  );
+  return compareDecimal(amount, offer.minFiat) >= 0 && compareDecimal(amount, offer.maxFiat) <= 0;
 }
 export function matchOffers(
   events: Event[],
@@ -252,11 +214,7 @@ export function matchOffers(
       const offer = parseOffer(event, now, true),
         slot = `${event.pubkey}:${tagValue(event, "d")}`;
       const old = latest.get(slot)?.event;
-      if (
-        !old ||
-        event.created_at > old.created_at ||
-        (event.created_at === old.created_at && event.id < old.id)
-      )
+      if (!old || event.created_at > old.created_at || (event.created_at === old.created_at && event.id < old.id))
         latest.set(slot, offer);
     } catch {
       /* Untrusted relay events are independent. */
@@ -293,9 +251,7 @@ export function parseDescriptor(event: Event, now: number): Descriptor {
     c.escrow_type !== "custodial_escrow" ||
     !Array.isArray(c.networks) ||
     !c.networks.length ||
-    c.networks.some(
-      (n: unknown) => typeof n !== "string" || !/^[a-z0-9_-]+$/.test(n),
-    ) ||
+    c.networks.some((n: unknown) => typeof n !== "string" || !/^[a-z0-9_-]+$/.test(n)) ||
     !Number.isSafeInteger(c.expires_at) ||
     c.expires_at <= now ||
     event.created_at > now ||
@@ -315,12 +271,7 @@ export function parseDescriptor(event: Event, now: number): Descriptor {
     schemaUrl: c.service.schema.url,
   };
 }
-export function validateDescriptorBinding(
-  root: SwapRoot,
-  event: Event,
-  current: Event,
-  at: number,
-): Descriptor {
+export function validateDescriptorBinding(root: SwapRoot, event: Event, current: Event, at: number): Descriptor {
   const descriptor = parseDescriptor(event, at);
   if (
     event.id !== root.descriptorId ||
@@ -329,9 +280,6 @@ export function validateDescriptorBinding(
     event.created_at > root.createdAt ||
     !descriptor.networks.includes(root.terms.bitcoin.network)
   )
-    throw new ProtocolError(
-      "descriptor",
-      "Descriptor revision or network does not match root",
-    );
+    throw new ProtocolError("descriptor", "Descriptor revision or network does not match root");
   return descriptor;
 }

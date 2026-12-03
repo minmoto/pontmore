@@ -1,7 +1,7 @@
-import { assertEvent } from "./discovery";
-import { eventHash, signEvent, verifyEvent } from "./nostr";
-import { SWAP_PROFILE } from "./constants";
-import type { Event } from "./nostr";
+import { assertEvent } from "./discovery.js";
+import { eventHash, signEvent, verifyEvent } from "./nostr.js";
+import { SWAP_PROFILE } from "./constants.js";
+import type { Event } from "./nostr.js";
 import type {
   OpenedPeerMessage,
   PeerMessage,
@@ -9,16 +9,14 @@ import type {
   RelayPort,
   RelayFilter,
   Unsubscribe,
-} from "./runtime";
+} from "./runtime.js";
 
 /** The longest a read waits on the relays. */
 export const QUERY_MAX_WAIT_MS = 5000;
 /** After the first relay answers a read, how long the others get to add theirs. */
 export const QUERY_GRACE_MS = 300;
 
-export type WithSecret = <T>(
-  work: (secret: Uint8Array) => Promise<T>,
-) => Promise<T>;
+export type WithSecret = <T>(work: (secret: Uint8Array) => Promise<T>) => Promise<T>;
 async function makePool() {
   const { SimplePool } = await import("nostr-tools/pool");
   const pool = new SimplePool({ enableReconnect: true });
@@ -32,11 +30,7 @@ async function makePool() {
 export class NostrRelayAdapter implements RelayPort {
   private pool?: ReturnType<typeof makePool>;
   constructor(private readonly urls: string[]) {
-    if (
-      !urls.length ||
-      urls.length > 8 ||
-      urls.some((url) => !/^wss?:\/\//.test(url))
-    )
+    if (!urls.length || urls.length > 8 || urls.some((url) => !/^wss?:\/\//.test(url)))
       throw new Error("Configure one to eight Nostr relays");
   }
   private async connection() {
@@ -114,20 +108,14 @@ export class NostrRelayAdapter implements RelayPort {
   async publish(event: Event): Promise<void> {
     assertEvent(event);
     try {
-      await Promise.any(
-        (await this.connection()).publish(this.urls, event, { maxWait: 5000 }),
-      );
+      await Promise.any((await this.connection()).publish(this.urls, event, { maxWait: 5000 }));
     } catch (error) {
       // Say why each relay refused rather than "All promises were rejected".
       const reasons =
         error instanceof AggregateError
-          ? error.errors.map((e) =>
-              e instanceof Error ? e.message : String(e),
-            )
+          ? error.errors.map((e) => (e instanceof Error ? e.message : String(e)))
           : [error instanceof Error ? error.message : String(error)];
-      throw new Error(
-        `No relay accepted the event (${[...new Set(reasons)].join("; ")})`,
-      );
+      throw new Error(`No relay accepted the event (${[...new Set(reasons)].join("; ")})`);
     }
   }
   async close(): Promise<void> {
@@ -141,11 +129,7 @@ export class NostrRelayAdapter implements RelayPort {
 const OPENED_LIMIT = 2000;
 
 /** NIP-59 unsigned rumor containing an author-signed application envelope. */
-export function giftWrapTransport(
-  pubkey: string,
-  withSecret: WithSecret,
-  relays: RelayPort,
-): PrivateTransportPort {
+export function giftWrapTransport(pubkey: string, withSecret: WithSecret, relays: RelayPort): PrivateTransportPort {
   const opened = new Map<string, OpenedPeerMessage | null>();
   return {
     async send(message: PeerMessage): Promise<void> {
@@ -180,10 +164,7 @@ export function giftWrapTransport(
     watch(onMessage: () => void): Unsubscribe | undefined {
       // Wraps carry a randomized past timestamp (NIP-59), so `since` can't
       // pick out new ones: ask for none stored, then every new one live.
-      return relays.subscribe?.(
-        { kinds: [1059], "#p": [pubkey], limit: 0 },
-        () => onMessage(),
-      );
+      return relays.subscribe?.({ kinds: [1059], "#p": [pubkey], limit: 0 }, () => onMessage());
     },
     async inbox(since?: number): Promise<OpenedPeerMessage[]> {
       const { unwrapEvent } = await import("nostr-tools/nip59");
@@ -208,8 +189,7 @@ export function giftWrapTransport(
         await withSecret(async (secret) => {
           for (const wrap of fresh) opened.set(wrap.id, open(wrap, secret));
         });
-      while (opened.size > OPENED_LIMIT)
-        opened.delete(opened.keys().next().value as string);
+      while (opened.size > OPENED_LIMIT) opened.delete(opened.keys().next().value as string);
       const messages: OpenedPeerMessage[] = [];
       for (const wrap of genuine) {
         const message = opened.get(wrap.id);

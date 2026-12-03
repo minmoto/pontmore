@@ -28,18 +28,7 @@ export function signedEventBytes(e: Event): string {
 /** NIP-01 exact serialization. No cached verification on mutable event objects. */
 export function eventHash(event: EventTemplate & { pubkey: string }): string {
   return bytesToHex(
-    sha256(
-      utf8ToBytes(
-        JSON.stringify([
-          0,
-          event.pubkey,
-          event.created_at,
-          event.kind,
-          event.tags,
-          event.content,
-        ]),
-      ),
-    ),
+    sha256(utf8ToBytes(JSON.stringify([0, event.pubkey, event.created_at, event.kind, event.tags, event.content]))),
   );
 }
 export function verifyEvent(event: Event): boolean {
@@ -51,15 +40,10 @@ export function verifyEvent(event: Event): boolean {
       event.created_at < 1 ||
       typeof event.content !== "string" ||
       !Array.isArray(event.tags) ||
-      event.tags.some(
-        (t) => !Array.isArray(t) || t.some((v) => typeof v !== "string"),
-      )
+      event.tags.some((t) => !Array.isArray(t) || t.some((v) => typeof v !== "string"))
     )
       return false;
-    return (
-      event.id === eventHash(event) &&
-      signatureValid(event.sig, event.id, event.pubkey)
-    );
+    return event.id === eventHash(event) && signatureValid(event.sig, event.id, event.pubkey);
   } catch {
     return false;
   }
@@ -74,14 +58,9 @@ const verified = new Set<string>();
 function signatureValid(sig: string, id: string, pubkey: string): boolean {
   const key = `${pubkey}:${id}:${sig}`;
   if (verified.has(key)) return true;
-  const valid = schnorr.verify(
-    hexToBytes(sig),
-    hexToBytes(id),
-    hexToBytes(pubkey),
-  );
+  const valid = schnorr.verify(hexToBytes(sig), hexToBytes(id), hexToBytes(pubkey));
   if (valid) {
-    if (verified.size >= VERIFIED_LIMIT)
-      verified.delete(verified.values().next().value as string);
+    if (verified.size >= VERIFIED_LIMIT) verified.delete(verified.values().next().value as string);
     verified.add(key);
   }
   return valid;

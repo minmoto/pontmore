@@ -1,11 +1,6 @@
-import type { EventTemplate } from "./nostr";
-import {
-  EventKind,
-  PIP02_VERSION,
-  SWAP_PROFILE,
-  type SwapAction,
-} from "./constants";
-import type { CommitmentObject, SwapTerms } from "./swap";
+import type { EventTemplate } from "./nostr.js";
+import { EventKind, PIP02_VERSION, SWAP_PROFILE, type SwapAction } from "./constants.js";
+import type { CommitmentObject, SwapTerms } from "./swap.js";
 
 export interface RootInput {
   agent: string;
@@ -31,9 +26,7 @@ export function rootTemplate(input: RootInput): EventTemplate {
       ["p", input.resolver, "", "core/resolver"],
       ["e", input.descriptorId, "", "escrow-version"],
       ["a", input.descriptorAddress, "", "escrow"],
-      ...(input.quoteEventId
-        ? [["e", input.quoteEventId, "", "quote-version"]]
-        : []),
+      ...(input.quoteEventId ? [["e", input.quoteEventId, "", "quote-version"]] : []),
     ],
     content: JSON.stringify({
       version: PIP02_VERSION,

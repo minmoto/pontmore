@@ -1,5 +1,5 @@
-import { actionTemplate, rootTemplate } from "./events";
-import { commit, verifyCommitment } from "./commitments";
+import { actionTemplate, rootTemplate } from "./events.js";
+import { commit, verifyCommitment } from "./commitments.js";
 import {
   assertEvent,
   parseDescriptor,
@@ -7,22 +7,12 @@ import {
   satsForOffer,
   validateDescriptorBinding,
   type SignedOffer,
-} from "./discovery";
-import {
-  Direction,
-  parseRoot,
-  ProtocolError,
-  reconstruct,
-  type SwapState,
-} from "./swap";
-import { SERVICE_VERSION, SwapAction } from "./constants";
-import type { Event, EventTemplate } from "./nostr";
-import { validateClosureReceipt } from "./service";
-import type {
-  NativeQuote,
-  NativeQuoteRequest,
-  NativeSwapRecord,
-} from "./service";
+} from "./discovery.js";
+import { Direction, parseRoot, ProtocolError, reconstruct, type SwapState } from "./swap.js";
+import { SERVICE_VERSION, SwapAction } from "./constants.js";
+import type { Event, EventTemplate } from "./nostr.js";
+import { validateClosureReceipt } from "./service.js";
+import type { NativeQuote, NativeQuoteRequest, NativeSwapRecord } from "./service.js";
 
 export type EventSigner = (template: EventTemplate) => Promise<Event>;
 export enum SubmissionKind {
@@ -55,10 +45,7 @@ export function validateRecord(record: NativeSwapRecord): SwapState {
     !verifyCommitment(record.quoteBytes, root.commitments.quote) ||
     !verifyCommitment(record.privateTermsBytes, root.commitments.private_terms)
   )
-    throw new ProtocolError(
-      "commitments",
-      "Operator returned altered private bytes",
-    );
+    throw new ProtocolError("commitments", "Operator returned altered private bytes");
   const quoteEvent = JSON.parse(record.quoteBytes) as Event;
   assertEvent(quoteEvent);
   const quote = JSON.parse(quoteEvent.content) as NativeQuote;
@@ -79,16 +66,8 @@ export function validateRecord(record: NativeSwapRecord): SwapState {
   if (record.closure) {
     validateClosureReceipt(record.closure, root.id, root.escrow);
     const receipt = JSON.parse(record.closure.content);
-    if (
-      !state.forked ||
-      !receipt.forkIds.every((id: string) =>
-        record.actions.some((event) => event.id === id),
-      )
-    )
-      throw new ProtocolError(
-        "closure",
-        "Closure does not match the conflicting updates",
-      );
+    if (!state.forked || !receipt.forkIds.every((id: string) => record.actions.some((event) => event.id === id)))
+      throw new ProtocolError("closure", "Closure does not match the conflicting updates");
   }
   return state;
 }
@@ -148,15 +127,11 @@ export class CoordinationClient {
       quote.expiresAt > this.clock() + MAX_QUOTE_WINDOW_SECS ||
       quote.terms.direction !== offer.direction ||
       quote.terms.fiat.currency !== offer.currency ||
-      quote.terms.bitcoin.amount !==
-        satsForOffer(offer, quote.terms.fiat.amount) ||
+      quote.terms.bitcoin.amount !== satsForOffer(offer, quote.terms.fiat.amount) ||
       !offer.channels.includes(quote.terms.payment_channel) ||
       !verifyCommitment(response.privateTermsBytes, quote.privateTerms)
     )
-      throw new ProtocolError(
-        "quote",
-        "Quote is incompatible with the selected offer",
-      );
+      throw new ProtocolError("quote", "Quote is incompatible with the selected offer");
     const root = await this.sign(
       rootTemplate({
         agent: quote.agent,
@@ -197,26 +172,13 @@ export class CoordinationClient {
     return record;
   }
 
-  async act(
-    record: NativeSwapRecord,
-    action: SwapAction,
-    data?: Record<string, unknown>,
-  ): Promise<Event> {
+  async act(record: NativeSwapRecord, action: SwapAction, data?: Record<string, unknown>): Promise<Event> {
     const state = validateRecord(record);
-    if (state.forked)
-      throw new ProtocolError(
-        "fork",
-        "Swap is frozen because conflicting actions were signed",
-      );
-    const event = await this.sign(
-      actionTemplate(state.root.id, state.tip, action, this.clock(), data),
-    );
+    if (state.forked) throw new ProtocolError("fork", "Swap is frozen because conflicting actions were signed");
+    const event = await this.sign(actionTemplate(state.root.id, state.tip, action, this.clock(), data));
     const candidate = reconstruct(state.root, [...record.actions, event]);
     if (!candidate.chain.some((a) => a.id === event.id))
-      throw new ProtocolError(
-        "action",
-        "This identity cannot perform that action now",
-      );
+      throw new ProtocolError("action", "This identity cannot perform that action now");
     await this.outbox.put({ kind: SubmissionKind.ACTION, event });
     await this.transport.rememberAction?.(event);
     await this.transport.publish(event);
@@ -229,9 +191,7 @@ export class CoordinationClient {
       if (item.kind === SubmissionKind.CREATE) {
         if (!item.quoteBytes || !item.privateTermsBytes)
           throw new ProtocolError("outbox", "Creation payload is missing");
-        const quote = JSON.parse(
-          JSON.parse(item.quoteBytes).content,
-        ) as NativeQuote;
+        const quote = JSON.parse(JSON.parse(item.quoteBytes).content) as NativeQuote;
         const record = {
           root: item.event,
           actions: [],
