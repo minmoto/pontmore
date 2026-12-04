@@ -55,12 +55,18 @@ const body = `
   console.log(JSON.stringify({ agent: agent.pubkey === ports.pubkey, sides: offers.length, swap: SWAP_PROFILE }));
 `;
 const expected = { agent: true, sides: 1, swap: "pontmore/swap@1" };
+// "npm pack --dry-run" runs this through "prepack" with npm_config_dry_run set,
+// which would stop the pack and installs below from writing anything.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "npm_config_dry_run"),
+);
 
 try {
   // --ignore-scripts: "prepack" runs "npm run check", which runs this file.
   const tarballName = execFileSync("npm", ["pack", "--silent", "--ignore-scripts", "--pack-destination", workDir], {
     cwd: repoRoot,
     encoding: "utf8",
+    env,
   }).trim();
   const tarballPath = path.join(workDir, tarballName);
 
@@ -91,7 +97,7 @@ function runConsumer(kind, manifest, scriptName, tarballPath, lines) {
   execFileSync(
     "npm",
     ["install", "--no-audit", "--no-fund", "--no-save", "--ignore-scripts", tarballPath, `nostr-tools@${nostrTools}`],
-    { cwd: dir, stdio: "pipe" },
+    { cwd: dir, stdio: "pipe", env },
   );
   writeFileSync(path.join(dir, scriptName), lines.join("\n"));
   return JSON.parse(execFileSync("node", [scriptName], { cwd: dir, encoding: "utf8" }).trim());
