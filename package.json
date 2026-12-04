@@ -1,6 +1,6 @@
 {
   "name": "@minmoto/pontmore",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript SDK for Pontmore clients and always-on agents: offers, swaps, escrow execution and private messages over Nostr.",
   "type": "module",
   "license": "MIT",
